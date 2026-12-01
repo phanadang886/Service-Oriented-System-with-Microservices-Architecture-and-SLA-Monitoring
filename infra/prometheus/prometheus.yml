@@ -45,3 +45,11 @@ scrape_configs:
       - names: ["notification-service"]
         type: A
         port: 8004
+
+  - job_name: nginx
+    static_configs:
+      - targets: ["nginx-exporter:9113"]
+
+  - job_name: cadvisor
+    static_configs:
+      - targets: ["cadvisor:8080"]

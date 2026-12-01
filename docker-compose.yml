@@ -162,6 +162,24 @@ services:
   # ---------------------------------------------------------
   # Monitoring
   # ---------------------------------------------------------
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    command: ["--nginx.scrape-uri=http://api-gateway:8081/stub_status"]
+    depends_on:
+      - api-gateway
+    restart: unless-stopped
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command: ["--docker_only=true", "--housekeeping_interval=5s", "--enable_metrics=cpu,memory"]
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v2.53.0
     command:
@@ -184,6 +202,8 @@ services:
       - "3000:3000"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       - prometheus
     restart: unless-stopped
