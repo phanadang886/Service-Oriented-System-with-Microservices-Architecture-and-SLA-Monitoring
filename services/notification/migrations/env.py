@@ -47,8 +47,9 @@ def database_url() -> str:
 
 config.set_main_option("sqlalchemy.url", database_url())
 
-# Schema for this service is still owned by Dong (api-spec.md line 12).
-target_metadata = None
+from services.notification.app.models import Base
+
+target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
