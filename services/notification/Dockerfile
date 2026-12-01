@@ -18,6 +18,7 @@ COPY services/notification/requirements.txt /workspace/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY services/notification /workspace/services/notification
+COPY services/common /workspace/services/common
 COPY infra/docker/service-entrypoint.sh /workspace/service-entrypoint.sh
 RUN chmod +x /workspace/service-entrypoint.sh
 
