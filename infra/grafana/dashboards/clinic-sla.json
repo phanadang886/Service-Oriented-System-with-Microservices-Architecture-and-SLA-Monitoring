@@ -1,0 +1,247 @@
+{
+  "uid": "clinic-sla",
+  "title": "Giám sát SLA đặt lịch khám",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "project",
+        "label": "Compose project",
+        "type": "query",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "prometheus"
+        },
+        "query": {
+          "query": "label_values(container_memory_working_set_bytes{container_label_com_docker_compose_service=\"notification-service\"}, container_label_com_docker_compose_project)",
+          "refId": "StandardVariableQuery"
+        },
+        "refresh": 1,
+        "multi": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Độ trễ HTTP",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5, sum by (job, le) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_request_duration_seconds_bucket\",job=~\"auth|catalog|booking|notification\"}[5m])))",
+          "legendFormat": "{{job}} P50",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.9, sum by (job, le) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_request_duration_seconds_bucket\",job=~\"auth|catalog|booking|notification\"}[5m])))",
+          "legendFormat": "{{job}} P90",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.95, sum by (job, le) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_request_duration_seconds_bucket\",job=~\"auth|catalog|booking|notification\"}[5m])))",
+          "legendFormat": "{{job}} P95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "D",
+          "expr": "histogram_quantile(0.99, sum by (job, le) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_request_duration_seconds_bucket\",job=~\"auth|catalog|booking|notification\"}[5m])))",
+          "legendFormat": "{{job}} P99",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "E",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(notification_freshness_seconds_bucket[5m])))",
+          "legendFormat": "notification độ mới P95",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Lưu lượng",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (job) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_requests_total\",job=~\"auth|catalog|booking|notification\"}[5m]))",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "rate(nginx_http_requests_total[5m])",
+          "legendFormat": "gateway",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Tỷ lệ lỗi 5xx",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 0,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(sum by (job) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_requests_total\",job=~\"auth|catalog|booking|notification\",status=~\"5..\"}[5m])) or 0 * sum by (job) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_requests_total\",job=~\"auth|catalog|booking|notification\"}[5m]))) / (sum by (job) (rate({__name__=~\"(auth|catalog|booking|notification)_service_http_requests_total\",job=~\"auth|catalog|booking|notification\"}[5m])) > 0)",
+          "legendFormat": "{{job}}",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "CPU và RAM container",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 10,
+        "w": 12,
+        "x": 12,
+        "y": 10
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ RAM$/"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "right"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/ CPU$/"
+            },
+            "properties": [
+              {
+                "id": "custom.axisLabel",
+                "value": "CPU cores"
+              },
+              {
+                "id": "custom.axisPlacement",
+                "value": "left"
+              }
+            ]
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (container_label_com_docker_compose_service, name) (rate(container_cpu_usage_seconds_total{container_label_com_docker_compose_project=~\"${project:regex}\"}[5m]))",
+          "legendFormat": "{{container_label_com_docker_compose_service}} {{name}} CPU",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        },
+        {
+          "refId": "B",
+          "expr": "max by (container_label_com_docker_compose_service, name) (container_memory_working_set_bytes{container_label_com_docker_compose_project=~\"${project:regex}\"})",
+          "legendFormat": "{{container_label_com_docker_compose_service}} {{name}} RAM",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}
