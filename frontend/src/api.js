@@ -113,12 +113,14 @@ export async function bookAppointment(doctor_id, slot_id, note = '') {
   });
 }
 
-export async function fetchMyAppointments() {
-  return await apiRequest('/booking/appointments/my');
+export async function fetchMyAppointments(page = 1, limit = 20, signal) {
+  const params = new URLSearchParams({ page, limit });
+  return await apiRequest(`/booking/appointments/my?${params}`, { signal });
 }
 
 export async function cancelAppointment(appointment_id) {
   return await apiRequest(`/booking/appointments/${appointment_id}/cancel`, {
-    method: 'PATCH'
+    method: 'PATCH',
+    body: JSON.stringify({ reason: 'Bệnh nhân yêu cầu hủy' })
   });
 }
