@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 485" role="img" aria-label="Xử lý thông báo với Redis Streams">
+  <title>Xử lý thông báo với Redis Streams</title>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#506884"/></marker></defs>
+  <rect width="100%" height="100%" rx="12" fill="white"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#142842">
+  <text x="36" y="37" font-size="23" font-weight="700">Xử lý thông báo với Redis Streams</text>
+  <polyline points="266,89 350,89" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="570,89 654,89" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="764,114 764,188" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="874,89 901,89 901,344 874,344" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="605,219 554,219 554,260 513,260" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="605,344 554,344 554,288 513,288" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="460,114 460,152 154,152 154,243" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="85,243 85,114" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="800" y="151" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Hợp lệ</text>
+  <text x="818" y="288" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Sai định dạng</text>
+  <text x="289" y="144" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Lỗi tạm khi ghi DB</text>
+  <rect x="46" y="65" width="220" height="49" rx="9" fill="#fff5e6" stroke="#ad7b37" stroke-width="1.5"/>
+  <text x="156" y="94.5" font-size="16" font-weight="600" text-anchor="middle">Redis Streams</text>
+  <rect x="350" y="65" width="220" height="49" rx="9" fill="#eaf1fb" stroke="#587ba8" stroke-width="1.5"/>
+  <text x="460" y="94.5" font-size="16" font-weight="600" text-anchor="middle">Notification worker</text>
+  <rect x="654" y="65" width="220" height="49" rx="9" fill="#eaf1fb" stroke="#587ba8" stroke-width="1.5"/>
+  <text x="764" y="94.5" font-size="16" font-weight="600" text-anchor="middle">Kiểm tra sự kiện</text>
+  <rect x="605" y="188" width="269" height="62" rx="9" fill="#e8f6ec" stroke="#49895e" stroke-width="1.5"/>
+  <text x="739.5" y="216" font-size="16" font-weight="600" text-anchor="middle">Thông báo cho hai người nhận</text>
+  <text x="739.5" y="235" font-size="13" text-anchor="middle">Khóa event_id, recipient_id</text>
+  <rect x="605" y="317" width="269" height="53" rx="9" fill="#fff0ed" stroke="#b76d5c" stroke-width="1.5"/>
+  <text x="739.5" y="348.5" font-size="16" font-weight="600" text-anchor="middle">Lưu dead_letter_events</text>
+  <rect x="325" y="243" width="188" height="62" rx="9" fill="#eef2ff" stroke="#6572b5" stroke-width="1.5"/>
+  <text x="419" y="279" font-size="16" font-weight="600" text-anchor="middle">XACK sau commit</text>
+  <rect x="46" y="243" width="216" height="62" rx="9" fill="#fff5e6" stroke="#ad7b37" stroke-width="1.5"/>
+  <text x="154" y="271" font-size="16" font-weight="600" text-anchor="middle">Giữ mục đang chờ</text>
+  <text x="154" y="290" font-size="13" text-anchor="middle">XAUTOCLAIM để thử lại</text>
+  </g>
+</svg>

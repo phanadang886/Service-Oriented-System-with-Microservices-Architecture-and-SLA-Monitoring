@@ -1,0 +1,49 @@
+# Thiết kế hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLA
+
+## 1. Kiến trúc hệ thống
+
+Hệ thống dùng nghiệp vụ đặt lịch khám trực tuyến để triển khai bốn vi dịch vụ. Auth lưu tài khoản và phát JWT. Catalog quản lý khoa, bác sĩ và khung giờ, đồng thời dùng Redis làm bộ nhớ đệm. Booking phụ trách lịch hẹn. Notification đọc sự kiện đặt và hủy lịch để ghi thông báo cho bệnh nhân và bác sĩ.
+
+Mỗi dịch vụ sở hữu một cơ sở dữ liệu PostgreSQL riêng. Các yêu cầu API từ trình duyệt đi qua Nginx. Các dịch vụ kiểm tra JWT và quyền truy cập theo nghiệp vụ. Nginx giới hạn lưu lượng theo IP và xử lý CORS. Prometheus thu thập số liệu từ các dịch vụ và exporter. Grafana đọc dữ liệu từ Prometheus và tự nạp dashboard lúc khởi động.
+
+![Sơ đồ kiến trúc hệ thống](diagrams/kien-truc.svg)
+
+## 2. Xử lý đặt trùng và gửi thông báo
+
+### 2.1 Hai bệnh nhân đặt cùng khung giờ
+
+Migration Booking tạo chỉ mục duy nhất trên `slot_id` cho các lịch còn ở trạng thái `CONFIRMED`. Khi hai giao dịch tìm cách ghi lịch xác nhận cho cùng một khung giờ, PostgreSQL chỉ chấp nhận một lịch. Theo hợp đồng API, Booking chuyển lỗi vi phạm ràng buộc này thành HTTP `409 SLOT_TAKEN`. Khi lịch đã hủy, dòng dữ liệu rời khỏi phạm vi của chỉ mục và khung giờ có thể được đặt lại. Sơ đồ mô tả luồng API cần đạt khi nhóm ghép phần triển khai Booking.
+
+![Sơ đồ xử lý hai bệnh nhân đặt cùng khung giờ](diagrams/dat-lich-dong-thoi.svg)
+
+### 2.2 Gửi thông báo và khôi phục sau gián đoạn
+
+Booking đưa sự kiện vào Redis Streams. Notification xử lý sự kiện trong tiến trình riêng, nên việc ghi thông báo không nằm trên đường xử lý yêu cầu đặt lịch. Một sự kiện hợp lệ tạo hai dòng `notifications`. Mỗi dòng tương ứng với một người nhận và được bảo vệ bởi khóa `(event_id, recipient_id)`. Thông báo bản demo được lưu trong PostgreSQL và ghi ở mức INFO, kèm tên bác sĩ, khoa và thời gian khám.
+
+Worker hoàn tất giao dịch PostgreSQL trước khi xác nhận và xóa dòng khỏi stream. Nếu PostgreSQL tạm gián đoạn, worker để dòng ở trạng thái chờ và lấy lại bằng `XAUTOCLAIM`. Nếu worker dừng sau khi đã ghi DB, lần chạy tiếp theo gặp khóa đã tồn tại và bỏ qua thao tác tạo thông báo trùng. Dòng không đọc được hoặc sai định dạng được ghi vào `dead_letter_events` trước khi xác nhận, để worker tiếp tục xử lý các dòng khác.
+
+![Sơ đồ xử lý thông báo với Redis Streams](diagrams/xu-ly-thong-bao.svg)
+
+## 3. Giám sát và cam kết mức dịch vụ
+
+| Thành phần | Mục tiêu SLO |
+| --- | --- |
+| Auth | Tỷ lệ thành công ≥ 99,5%, P95 < 150 ms |
+| Catalog | P95 < 80 ms |
+| Booking | P95 < 200 ms, tỷ lệ lỗi 5xx < 1% |
+| Notification | P95 < 400 ms, độ mới thông báo ≤ 30 giây |
+
+Dashboard có bốn biểu đồ. Độ trễ hiển thị P50, P90, P95 và P99 từ histogram HTTP, kèm P95 thời gian từ lúc Booking phát sự kiện đến khi Notification lưu thông báo. Lưu lượng hiển thị request mỗi giây của dịch vụ và gateway. Tỷ lệ lỗi tính số phản hồi HTTP 5xx trên tổng request của từng dịch vụ. Biểu đồ bão hòa hiển thị số lõi CPU đang dùng và bộ nhớ working set của các container. Nginx exporter đọc `stub_status` qua mạng nội bộ để đo số request và kết nối, còn cAdvisor thu thập tài nguyên container. `stub_status` không cung cấp độ trễ hoặc mã trạng thái HTTP cho gateway.
+
+Các ngưỡng trong bảng là mục tiêu. Phần kết quả cần đưa vào số liệu Locust và Prometheus đo trên cùng cấu hình, với tập khung giờ còn trống tương đương giữa hai lần chạy. Ghi rõ số người dùng đồng thời, thông lượng, P95, tỷ lệ lỗi, tài nguyên của hệ thống và tài nguyên của máy phát tải. Dùng biểu đồ để xác định lần đầu vi phạm SLO và so sánh với lần đo sau khi mở rộng Booking.
+
+## 4. Kiểm chứng khi tích hợp
+
+- Bộ kiểm thử sẵn có kiểm tra đăng nhập thành công và cách Auth từ chối thông tin đăng nhập sai.
+- Kiểm thử tại PostgreSQL cạnh tranh ghi hai lịch vào một khung giờ và thử đặt lại sau khi hủy. Kiểm thử HTTP gửi hai yêu cầu đồng thời và kỳ vọng một HTTP 201 và một HTTP 409 sau khi Booking có endpoint đặt lịch.
+- Kiểm thử Notification gửi lại cùng một sự kiện và kiểm tra mỗi người nhận chỉ có một thông báo. Kiểm thử cũng mô phỏng worker dừng trước khi ghi, DB tạm thất bại và một sự kiện JSON hỏng đứng trước sự kiện hợp lệ.
+- Trong Prometheus, kiểm tra các job `auth`, `catalog`, `booking`, `notification`, `nginx` và `cadvisor` ở trang **Targets**. Trong Grafana, mở dashboard **Giám sát SLA đặt lịch khám** và tạo lưu lượng để kiểm tra các biểu đồ.
+
+Trong lần kiểm thử Compose, cả sáu job trên đều ở trạng thái `UP` và các truy vấn của cả bốn biểu đồ trả về chuỗi dữ liệu. PostgreSQL chặn một trong hai giao dịch xác nhận lịch cùng khung giờ và cho phép đặt lại sau khi hủy. Booking hiện mới có endpoint kiểm tra trạng thái, nên kiểm thử tranh chấp qua HTTP và luồng đặt/hủy phát sự kiện còn chờ tích hợp Booking. Các lượt gọi API kiểm tra dashboard chưa đủ để kết luận hệ thống đạt SLO dưới tải.
+
+[Nguồn chỉnh sửa ba sơ đồ trong draw.io](diagrams/bao-cao.drawio) · [Kiến trúc](architecture.md) · [Hợp đồng API](api-spec.md)
