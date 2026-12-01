@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 435" role="img" aria-label="Hai bệnh nhân đặt cùng khung giờ">
+  <title>Hai bệnh nhân đặt cùng khung giờ</title>
+  <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10Z" fill="#506884"/></marker></defs>
+  <rect width="100%" height="100%" rx="12" fill="white"/>
+  <g font-family="Segoe UI, Arial, sans-serif" fill="#142842">
+  <text x="36" y="37" font-size="23" font-weight="700">Hai bệnh nhân đặt cùng khung giờ</text>
+  <polyline points="262,91 344,91" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="638,91 556,91" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="450,117 450,179" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="380,245 380,286 209,286 209,329" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <polyline points="520,245 520,286 691,286 691,329" fill="none" stroke="#506884" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="525" y="153" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Hai lần INSERT</text>
+  <text x="280" y="273" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Ghi thành công</text>
+  <text x="641" y="273" font-size="13" text-anchor="middle" paint-order="stroke" stroke="white" stroke-width="6">Vi phạm ràng buộc</text>
+  <rect x="62" y="65" width="200" height="52" rx="9" fill="#eff6ff" stroke="#6088bd" stroke-width="1.5"/>
+  <text x="162" y="96" font-size="16" font-weight="600" text-anchor="middle">Bệnh nhân A</text>
+  <rect x="638" y="65" width="200" height="52" rx="9" fill="#eff6ff" stroke="#6088bd" stroke-width="1.5"/>
+  <text x="738" y="96" font-size="16" font-weight="600" text-anchor="middle">Bệnh nhân B</text>
+  <rect x="344" y="65" width="212" height="52" rx="9" fill="#eaf1fb" stroke="#587ba8" stroke-width="1.5"/>
+  <text x="450" y="96" font-size="16" font-weight="600" text-anchor="middle">Booking</text>
+  <rect x="306" y="179" width="288" height="66" rx="9" fill="#fff5e6" stroke="#ad7b37" stroke-width="1.5"/>
+  <text x="450" y="209" font-size="16" font-weight="600" text-anchor="middle">PostgreSQL</text>
+  <text x="450" y="228" font-size="13" text-anchor="middle">Unique index lịch còn hiệu lực</text>
+  <rect x="75" y="329" width="268" height="53" rx="9" fill="#e8f6ec" stroke="#49895e" stroke-width="1.5"/>
+  <text x="209" y="360.5" font-size="16" font-weight="600" text-anchor="middle">201 · Xác nhận một lịch</text>
+  <rect x="557" y="329" width="268" height="53" rx="9" fill="#fff0ed" stroke="#b76d5c" stroke-width="1.5"/>
+  <text x="691" y="360.5" font-size="16" font-weight="600" text-anchor="middle">409 · SLOT_TAKEN</text>
+  </g>
+</svg>
