@@ -6,36 +6,43 @@ export default function MyAppointments({ user, onOpenAuth }) {
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [msg, setMsg] = useState({ text: '', type: '' });
+  const [page, setPage] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [reload, setReload] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const limit = 20;
 
   useEffect(() => {
-    if (user) {
-      loadAppointments();
-    }
-  }, [user]);
-
-  async function loadAppointments() {
+    if (!user?.id) return;
+    const controller = new AbortController();
     setLoading(true);
-    setMsg({ text: '', type: '' });
-    try {
-      const data = await fetchMyAppointments();
-      setAppointments(data.items || data || []);
-    } catch (err) {
-      setMsg({
-        text: 'Chưa thể tải danh sách (Booking Service đang được hoàn thiện bởi bạn Panh): ' + (err.detail || err.message),
-        type: 'info'
+    setLoadError('');
+    fetchMyAppointments(page, limit, controller.signal)
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setAppointments(data.items);
+        setTotal(data.total);
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return;
+        setAppointments([]);
+        setTotal(0);
+        setLoadError('Chưa thể tải lịch khám. ' + (err.detail || err.message));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
-    } finally {
-      setLoading(false);
-    }
-  }
+    return () => controller.abort();
+  }, [user?.id, page, reload]);
 
   async function handleCancel(id) {
     if (!window.confirm('Bạn có chắc chắn muốn hủy lịch khám này không?')) return;
     setActionLoading(true);
+    setMsg({ text: '', type: '' });
     try {
       await cancelAppointment(id);
       setMsg({ text: 'Hủy lịch hẹn thành công!', type: 'success' });
-      loadAppointments();
+      setReload(value => value + 1);
     } catch (err) {
       setMsg({ text: 'Lỗi hủy lịch: ' + (err.detail || err.message), type: 'error' });
     } finally {
@@ -80,6 +87,11 @@ export default function MyAppointments({ user, onOpenAuth }) {
 
       {loading ? (
         <p style={{ color: '#64748b' }}>Đang nạp lịch khám...</p>
+      ) : loadError ? (
+        <div role="alert">
+          <p>{loadError}</p>
+          <button type="button" onClick={() => setReload(value => value + 1)}>Thử lại</button>
+        </div>
       ) : appointments.length === 0 ? (
         <div style={{
           backgroundColor: '#fff', padding: '40px', borderRadius: '12px',
@@ -137,6 +149,17 @@ export default function MyAppointments({ user, onOpenAuth }) {
             </div>
           ))}
         </div>
+      )}
+      {total > limit && (
+        <nav aria-label="Phân trang lịch khám" style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '16px' }}>
+          <button type="button" disabled={loading || actionLoading || page <= 1} onClick={() => setPage(page - 1)}>
+            Trang trước
+          </button>
+          <span>Trang {page} / {Math.ceil(total / limit)}</span>
+          <button type="button" disabled={loading || actionLoading || page * limit >= total} onClick={() => setPage(page + 1)}>
+            Trang sau
+          </button>
+        </nav>
       )}
     </div>
   );

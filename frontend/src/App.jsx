@@ -44,7 +44,7 @@ export default function App() {
           <DoctorList onSelectDoctor={doc => setSelectedDoctor(doc)} />
         )}
         {activeTab === 'my-appointments' && (
-          <MyAppointments user={user} onOpenAuth={() => setIsAuthOpen(true)} />
+          <MyAppointments key={user?.id} user={user} onOpenAuth={() => setIsAuthOpen(true)} />
         )}
       </main>
 
