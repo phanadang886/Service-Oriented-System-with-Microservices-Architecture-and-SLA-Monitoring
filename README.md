@@ -1,17 +1,17 @@
-# Hệ thống đặt lịch khám — Vi dịch vụ và giám sát SLO
+# SLO Monitoring — Hệ thống đặt lịch khám theo kiến trúc microservices
 
 > Môn: Khoa học Dịch vụ
 > Hướng: Backend / Platform
 > Nhóm: 3 người
 > Thời gian: 3–4 tuần
 
-**Tên đề tài chính thức — dùng đúng chuỗi này, không đổi:**
+**Chủ đề trong bảng yêu cầu:**
 
-> Thiết kế hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLA
+> Thiết kế hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLO
 
 **Tên tiếng Anh — dùng trong CV và khi trình bày bằng tiếng Anh:**
 
-> Designing a Service-Oriented System with Microservices Architecture and SLA Monitoring
+> Designing a Service-Oriented System with Microservices Architecture and SLO Monitoring
 
 Nghiệp vụ "đặt lịch khám" là ví dụ triển khai, chỉ dùng để minh hoạ trong phần mở đầu.
 
@@ -20,6 +20,8 @@ Nghiệp vụ "đặt lịch khám" là ví dụ triển khai, chỉ dùng để
 ## 1. Bài toán
 
 Hệ thống đặt lịch khám bệnh trực tuyến: bệnh nhân xem bác sĩ, chọn khung giờ, đặt lịch, hủy lịch. Bác sĩ xem lịch của mình. Hệ thống gửi thông báo cho cả hai bên.
+
+**Mục tiêu:** Triển khai hệ thống với tối thiểu 4 service, API Gateway, xác thực OAuth2/JWT và đóng gói bằng Docker. Định nghĩa SLO cho từng service và giám sát bằng Prometheus và Grafana. Dùng k6 hoặc Locust để xác định mức tải bắt đầu vi phạm SLO, báo cáo kết quả và đề xuất cách mở rộng.
 
 **Vì sao chọn nghiệp vụ này:** nó có bài toán tranh chấp dữ liệu thật — hai bệnh nhân cùng đặt một khung giờ — để kiểm chứng khả năng bảo đảm tính đúng đắn của hệ thống. Mấy bài toán tối ưu khác trong đề không có.
 
@@ -492,7 +494,7 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 
 > Hệ thống đặt lịch khám trực tuyến — kiến trúc vi dịch vụ và giám sát SLO
 
-*Dự án môn Khoa học Dịch vụ — yêu cầu: thiết kế và triển khai hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLA.*
+*Dự án môn Khoa học Dịch vụ — yêu cầu: thiết kế và triển khai hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLO.*
 
 **Công nghệ**
 
