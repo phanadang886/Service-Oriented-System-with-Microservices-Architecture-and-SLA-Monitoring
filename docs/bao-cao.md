@@ -33,7 +33,9 @@ Worker hoàn tất giao dịch PostgreSQL trước khi xác nhận và xóa dòn
 | Booking | P95 < 200 ms, tỷ lệ lỗi 5xx < 1% |
 | Notification | P95 < 400 ms, độ mới thông báo ≤ 30 giây |
 
-Dashboard có bốn biểu đồ. Độ trễ hiển thị P50, P90, P95 và P99 từ histogram HTTP, kèm P95 thời gian từ lúc Booking phát sự kiện đến khi Notification lưu thông báo. Lưu lượng hiển thị request mỗi giây của dịch vụ và gateway. Tỷ lệ lỗi tính số phản hồi HTTP 5xx trên tổng request của từng dịch vụ. Biểu đồ bão hòa hiển thị số lõi CPU đang dùng và bộ nhớ working set của các container. Nginx exporter đọc `stub_status` qua mạng nội bộ để đo số request và kết nối, còn cAdvisor thu thập tài nguyên container. `stub_status` không cung cấp độ trễ hoặc mã trạng thái HTTP cho gateway.
+Dashboard có sáu biểu đồ. Độ trễ hiển thị P50, P90, P95 và P99 từ histogram HTTP, kèm P95 thời gian từ lúc Booking phát sự kiện đến khi Notification lưu thông báo. Lưu lượng hiển thị request mỗi giây của dịch vụ và gateway. Tỷ lệ lỗi tính số phản hồi HTTP 5xx trên tổng request của từng dịch vụ. Biểu đồ bão hòa hiển thị số lõi CPU đang dùng và bộ nhớ working set của các container. Hai biểu đồ còn lại theo dõi hàng đợi thông báo: `redis_queue_length` cùng tốc độ xử lý event theo kết quả, và P95 độ mới thông báo so với mốc 30 giây. Nginx exporter đọc `stub_status` qua mạng nội bộ để đo số request và kết nối, còn cAdvisor thu thập tài nguyên container. `stub_status` không cung cấp độ trễ hoặc mã trạng thái HTTP cho gateway.
+
+Ngưỡng trên biểu đồ đặt đúng bằng bảng mục tiêu: P95 của từng service, tỷ lệ 5xx 0,5%/1%, hàng đợi 10/50 event và độ mới thông báo 10/30 giây. Nhờ vậy màu vàng hoặc đỏ là vi phạm SLO, không phải ngưỡng trang trí.
 
 Các ngưỡng trong bảng là mục tiêu. Phần kết quả cần đưa vào số liệu Locust và Prometheus đo trên cùng cấu hình, với tập khung giờ còn trống tương đương giữa hai lần chạy. Ghi rõ số người dùng đồng thời, thông lượng, P95, tỷ lệ lỗi, tài nguyên của hệ thống và tài nguyên của máy phát tải. Dùng biểu đồ để xác định lần đầu vi phạm SLO và so sánh với lần đo sau khi mở rộng Booking.
 

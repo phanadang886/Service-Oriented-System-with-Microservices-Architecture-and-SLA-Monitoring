@@ -117,12 +117,16 @@ Docker Desktop mất kết nối tới Linux Engine giữa hai lượt kiểm tr
 
 ## 5. SLO và phương pháp đo tải
 
-| Service | Mục tiêu thiết kế | Kết quả dưới tải |
+| Service | Mục tiêu thiết kế | Kết quả dưới tải (50 → 400 người dùng) |
 |---|---|---|
-| Auth | Thành công ≥ 99,5%; P95 < 150 ms | Chưa đo |
-| Catalog | P95 < 80 ms | Chưa đo |
-| Booking | P95 < 200 ms; 5xx < 1% | Chưa đo |
-| Notification | P95 < 400 ms; xử lý trong 30 giây từ lúc đặt | Chưa đo |
+| Auth | Thành công ≥ 99,5%; P95 < 150 ms | Đạt ở pha giữ tải (P95 49 ms, 0% lỗi). Vượt khi cold start và khi tải vượt ~100 người dùng (P95 1,8–2,0 giây). |
+| Catalog | P95 < 80 ms | Đạt tới giây 340 (P95 48–66 ms). Vi phạm từ giây 360, đạt 279 ms ở cuối lượt. |
+| Booking | P95 < 200 ms; 5xx < 1% | Đạt tới giây 340. Vi phạm từ giây 360; ở đỉnh P95 2.000 ms và 5xx 51%, toàn bộ là `503 DEPENDENCY_UNAVAILABLE`. |
+| Notification | P95 < 400 ms; xử lý trong 30 giây từ lúc đặt | Trong pha giữ tải độ mới P95 là 0,9–4 giây, đạt. Vượt 30 giây ở hai đầu lượt khi hàng đợi còn event cũ hoặc đang tích (đỉnh 194 event). |
+
+Số đo lấy từ lần chạy Locust ngày 03/12/2026, kịch bản 50 → 400 người dùng, tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây; đối chiếu bằng Prometheus trên cùng cửa sổ. Ba service đều chạm trần một lõi CPU vì mỗi container chạy một tiến trình Uvicorn. Khi Auth và Catalog chậm, Booking hết timeout 2 giây của `httpx` và trả `503`, nên phần lớn 5xx của Booking là lan truyền từ service phụ thuộc, không phải lỗi ghi database. Tỷ lệ `409` chỉ 3 request, xác nhận dữ liệu thử không cạn khung giờ.
+
+Điểm gãy của **máy demo** nằm quanh 100 người dùng đồng thời. Đây chưa phải điểm gãy của thiết kế: Locust chạy chung máy với hệ thống, và chưa đo lại với 3 replica Booking. Chi tiết và cách tái hiện ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#03122026--tuần-3-bucket-hàng-đợi-dashboard-và-locust-ba-pha).
 
 Prometheus lấy số liệu tại `/metrics`; Grafana dùng số liệu để hiển thị độ trễ, lưu lượng, lỗi và mức sử dụng tài nguyên. Một target `UP` chỉ cho biết Prometheus lấy được metrics. Nó không chứng minh SLO đã đạt.
 
@@ -139,4 +143,4 @@ Panel độ trễ dùng ngưỡng chung 200 ms và 400 ms, tức mốc chặt nh
 
 Khi chạy Locust hoặc k6, tăng tải, giữ tải đủ lâu để đo ổn định, rồi tăng tiếp đến khi vượt ngưỡng. Ghi RPS thực tế, P95, tỷ lệ 5xx, tỷ lệ `409`, CPU/RAM, số kết nối DB và độ dài hàng đợi. Ghi cả phiên bản mã nguồn, cấu hình pool, số replica và bộ dữ liệu dùng để đo. So sánh 1 và 3 replica Booking bằng cùng kịch bản với dữ liệu tương đương. Không dùng các request `409` do slot cạn để đại diện cho tải ghi thành công.
 
-Các bằng chứng cần bổ sung: Notification nhận và xử lý event, kết quả dashboard Grafana, phép thử tải Locust hoặc k6 và mức tải bắt đầu vi phạm SLO.
+Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, lần chạy Locust ba pha và mức tải bắt đầu vi phạm SLO của từng service. Còn thiếu: ảnh dashboard tại thời điểm đo và phép so sánh 1 với 3 replica Booking dùng cùng kịch bản — cả hai thuộc tuần 4.
