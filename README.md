@@ -195,6 +195,10 @@ Chạy đúng ba đoạn của mục 7.1 bằng script, không dùng nút Start 
 # 3. Chạy ba pha, ghi kết quả
 .\.venv\Scripts\python.exe load/run_phases.py `
   --sample-seconds 30 --out load/.result.week3.json
+
+# 4. Đọc kết quả và đối chiếu Prometheus trên cùng cửa sổ
+.\.venv\Scripts\python.exe load/report.py load/.result.week3.json
+.\.venv\Scripts\python.exe load/prom_report.py load/.result.week3.json
 ```
 
 | Biến môi trường | Mặc định | Ý nghĩa |

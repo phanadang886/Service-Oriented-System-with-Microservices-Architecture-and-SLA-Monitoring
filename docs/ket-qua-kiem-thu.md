@@ -124,6 +124,10 @@ P95 theo từng pha, đo bằng Prometheus trên cùng cửa sổ:
 - `auth` vượt 150 ms trong 80 giây đầu do cold start (khởi tạo connection pool, nạp module), sau đó ổn định 47–49 ms, rồi vượt lại ở giây 440 khi tổng tải vượt khoảng 100 người dùng.
 - `notification` P95 độ mới vượt 30 giây ở cả hai đầu lượt: lúc bắt đầu vì event của lượt trước còn trong stream (115 giây), lúc cuối vì hàng đợi tích 194 event. Trong pha giữ tải, độ mới chỉ 0,9–4 giây.
 
+![Dashboard clinic-sla quanh lượt đo 03/12/2026](anh/dashboard-locust-2026-12-03.png)
+
+Bốn panel dưới cùng của ảnh là bằng chứng cho phần việc tuần 3: đường P95 của Auth và Booking vọt lên đúng lúc 5xx của Booking tăng, hàng đợi thông báo tích lên rồi rút về 0, và panel độ mới cắt qua mốc SLO 30 giây ở cuối lượt. Ảnh chụp cửa sổ 25 phút quanh thời điểm chạy, không phải ảnh minh hoạ.
+
 **Nguyên nhân đọc được từ số liệu:** ba service đều chạm trần 1 lõi CPU (mỗi container chạy một tiến trình Uvicorn, không có worker phụ). Khi auth và catalog chậm, `booking_snapshot` gọi hai service này bằng `httpx` với timeout 2 giây, hết thời gian chờ và trả `503 DEPENDENCY_UNAVAILABLE`. Vì vậy 51% lỗi 5xx của Booking là hiệu ứng lan truyền, không phải lỗi ghi database. Tỷ lệ `409` gần như bằng 0 xác nhận dữ liệu thử không cạn khung giờ.
 
 **Giới hạn phép đo:** Locust chạy trên cùng máy với hệ thống. Ở đỉnh, ba service cộng Prometheus, Postgres và chính Locust cùng tranh 8 luồng CPU, nên điểm gãy đo được là của **máy demo**, không phải của thiết kế. Chưa chạy lại với 3 replica Booking; so sánh trước/sau mở rộng thuộc tuần 4.
