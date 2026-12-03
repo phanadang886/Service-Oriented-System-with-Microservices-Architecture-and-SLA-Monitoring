@@ -180,7 +180,34 @@ buckets = (0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0, 2.0)
 
 ### 4.7 Locust
 
-`locustfile.py` giả lập hàng trăm đến hàng nghìn người dùng, tăng dần để tìm điểm hệ thống chậm.
+`load/locustfile.py` giả lập hàng trăm đến hàng nghìn người dùng, tăng dần để tìm điểm hệ thống chậm.
+
+Chạy đúng ba đoạn của mục 7.1 bằng script, không dùng nút Start trên giao diện Locust:
+
+```powershell
+# 1. Sinh tài khoản và khung giờ mới cho lượt đo này
+.\.venv\Scripts\python.exe load/pool.py --users 200
+
+# 2. Bật Locust ở chế độ web (script điều khiển qua REST API)
+.\.venv\Scripts\python.exe -m locust -f load/locustfile.py `
+  --host http://127.0.0.1:8080 --web-port 8089 --web-host 127.0.0.1
+
+# 3. Chạy ba pha, ghi kết quả
+.\.venv\Scripts\python.exe load/run_phases.py `
+  --sample-seconds 30 --out load/.result.week3.json
+```
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `LOAD_BASE_USERS` | 50 | Mức tải giữ trong pha 2 |
+| `LOAD_PEAK_USERS` | 200 | Mức cuối của pha 3 |
+| `LOAD_RAMP_SECONDS` | 120 | Thời gian tăng từ 1 lên mức cơ sở |
+| `LOAD_HOLD_SECONDS` | 300 | Thời gian giữ tải (5 phút theo mục 7.1) |
+| `LOAD_RAMP2_SECONDS` | 180 | Thời gian tăng từ mức cơ sở lên mức đỉnh |
+
+`load/pool.py` tạo khung giờ trên ngày **sau ngày muộn nhất đã có**, nên mỗi lượt đo có dữ liệu ghi thật và không xoá dữ liệu demo. Mỗi người dùng ảo nhận 4 khung giờ riêng và tự huỷ sau khi đặt, nên lượt sau vẫn còn lượt ghi mới thay vì toàn `409` (lỗi mục 7.2).
+
+Locust 2.48 nhận body form-encoded ở `/swarm`, không nhận JSON: gửi JSON vẫn trả HTTP 200 kèm `"Missing or invalid user_count or spawn_rate"`. `run_phases.py` xử lý việc này.
 
 ---
 

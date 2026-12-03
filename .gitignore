@@ -35,4 +35,10 @@ __pycache__/
 
 *.xlsx
 *.docx
+
+# Locust run artifacts (data set, raw result, console output)
+load/.pool*.json
+load/.result*.json
+load/.locust.out
+load/.locust.err
 AGENT.md
