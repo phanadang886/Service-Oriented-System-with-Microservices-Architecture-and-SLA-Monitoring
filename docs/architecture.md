@@ -270,10 +270,12 @@ Mốc tập trung quanh 200ms vì đó là ngưỡng SLO của Booking. Mốc m�
 
 | Chỉ số | Nguồn | Ý nghĩa |
 |---|---|---|
-| `notification_events_processed_total` | Đếm trong code | Tổng event đã xử lý |
-| `notification_dead_letter_total` | Đếm trong code | Event hỏng |
-| `notification_attempts_total` | Đếm trong code | Tổng số lần thử gửi |
-| `redis_queue_length` | Query Redis | Hàng đợi có đang tích tụ không |
+| `notification_events_total{outcome}` | Counter trong `worker.py` | Kết quả cuối của mỗi lượt giao: `sent`, `duplicate`, `dead_letter` |
+| `notification_freshness_seconds` | Histogram trong `worker.py` | Thời gian từ lúc đặt lịch đến khi ghi thông báo; SLO P95 ≤ 30 giây |
+| `redis_queue_length` | Gauge, lấy mẫu 5 giây | `pending` + `lag` của consumer group `notification` |
+| `notification_dead_letter_count` | Truy vấn DB qua `/api/notification/queue-health` | Số event hỏng đã lưu trong `dead_letter_events` |
+
+`notification_events_total{outcome="dead_letter"}` là bộ đếm event hỏng trong Prometheus; số dòng dead letter thực tế đọc từ `queue-health`. Redis trả `lag = -1` khi chưa tính được, nên `redis_queue_length` kẹp từng thành phần về 0 trước khi cộng.
 
 Hàng đợi tích tụ liên tục là dấu hiệu Notification chậm hơn Booking — cần cảnh báo.
 

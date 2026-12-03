@@ -126,6 +126,17 @@ Docker Desktop mất kết nối tới Linux Engine giữa hai lượt kiểm tr
 
 Prometheus lấy số liệu tại `/metrics`; Grafana dùng số liệu để hiển thị độ trễ, lưu lượng, lỗi và mức sử dụng tài nguyên. Một target `UP` chỉ cho biết Prometheus lấy được metrics. Nó không chứng minh SLO đã đạt.
 
+Dashboard `clinic-sla` (uid `clinic-sla`) đặt cùng ngưỡng với bảng trên, nên màu vàng/đỏ trên biểu đồ là vi phạm SLO chứ không phải ngưỡng tuỳ chọn:
+
+| Panel | Chỉ số | Vàng | Đỏ |
+|---|---|---|---|
+| Độ trễ HTTP | P95 theo `job` | 200 ms | 400 ms |
+| Tỷ lệ lỗi 5xx | 5xx / tổng request | 0,5% | 1% |
+| Hàng đợi và xử lý thông báo | `redis_queue_length` | 10 event | 50 event |
+| Độ mới thông báo P95 | `notification_freshness_seconds` P95 | 10 giây | 30 giây |
+
+Panel độ trễ dùng ngưỡng chung 200 ms và 400 ms, tức mốc chặt nhất của Booking và Notification. Muốn đọc đúng SLO riêng của Auth (150 ms) và Catalog (80 ms) thì xem đường P95 của từng `job` trong panel, không đọc màu.
+
 Khi chạy Locust hoặc k6, tăng tải, giữ tải đủ lâu để đo ổn định, rồi tăng tiếp đến khi vượt ngưỡng. Ghi RPS thực tế, P95, tỷ lệ 5xx, tỷ lệ `409`, CPU/RAM, số kết nối DB và độ dài hàng đợi. Ghi cả phiên bản mã nguồn, cấu hình pool, số replica và bộ dữ liệu dùng để đo. So sánh 1 và 3 replica Booking bằng cùng kịch bản với dữ liệu tương đương. Không dùng các request `409` do slot cạn để đại diện cho tải ghi thành công.
 
 Các bằng chứng cần bổ sung: Notification nhận và xử lý event, kết quả dashboard Grafana, phép thử tải Locust hoặc k6 và mức tải bắt đầu vi phạm SLO.
