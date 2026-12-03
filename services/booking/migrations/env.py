@@ -14,7 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from alembic import context
 from dotenv import load_dotenv
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import engine_from_config, pool, text
 
 ROOT = Path(__file__).resolve().parents[3]
 load_dotenv(ROOT / ".env")
@@ -76,6 +76,8 @@ def run_migrations_online() -> None:
             compare_type=True,
         )
         with context.begin_transaction():
+            # Two new replicas can start on the same database. Apply revisions once.
+            connection.execute(text("SELECT pg_advisory_xact_lock(72026)"))
             context.run_migrations()
 
 
