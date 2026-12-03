@@ -215,17 +215,6 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
           </ul>
         </>
       )}
-      {total > limit && (
-        <nav aria-label="Phân trang lịch khám" style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '16px' }}>
-          <button type="button" disabled={loading || actionLoading || page <= 1} onClick={() => setPage(page - 1)}>
-            Trang trước
-          </button>
-          <span>Trang {page} / {Math.ceil(total / limit)}</span>
-          <button type="button" disabled={loading || actionLoading || page * limit >= total} onClick={() => setPage(page + 1)}>
-            Trang sau
-          </button>
-        </nav>
-      )}
     </div>
   );
 }
