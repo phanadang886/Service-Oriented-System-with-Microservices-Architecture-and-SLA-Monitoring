@@ -7,7 +7,7 @@ from time import monotonic
 from typing import Literal
 from uuid import UUID
 
-from prometheus_client import Counter, Histogram
+from prometheus_client import Counter, Gauge, Histogram
 from pydantic import AwareDatetime, BaseModel, StringConstraints, ValidationError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError, ResponseError
@@ -28,6 +28,11 @@ FRESHNESS = Histogram(
     buckets=(0.1, 0.2, 0.4, 1, 5, 10, 30, 60, 120),
 )
 OUTCOMES = Counter("notification_events", "Final outcomes of stream deliveries", ["outcome"])
+REDIS_QUEUE = Gauge(
+    "redis_queue_length",
+    "Stream entries still waiting for Notification (pending + undelivered)",
+)
+QUEUE_SAMPLE_SECONDS = 5.0
 
 NonEmpty = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=256)]
 
@@ -56,6 +61,29 @@ def parse_event(fields: dict[str, str]) -> AppointmentEvent:
         if key in fields:
             return AppointmentEvent.model_validate_json(fields[key])
     return AppointmentEvent.model_validate({**fields, "payload": json.loads(fields.get("payload", "null"))})
+
+
+def queue_length(pending: int | None, lag: int | None) -> int:
+    # Redis reports lag as -1 when it cannot compute it; treat that as unknown.
+    return max(0, pending or 0) + max(0, lag or 0)
+
+
+def record_queue_length(pending: int | None, lag: int | None) -> int:
+    value = queue_length(pending, lag)
+    REDIS_QUEUE.set(value)
+    return value
+
+
+async def refresh_queue_length(redis: Redis, stream: str) -> int:
+    try:
+        groups = await redis.xinfo_groups(stream)
+    except ResponseError:
+        # The stream does not exist until the first event is published.
+        return record_queue_length(0, 0)
+    group = next((item for item in groups if item["name"] == GROUP), None)
+    if group is None:
+        return record_queue_length(0, 0)
+    return record_queue_length(group.get("pending"), group.get("lag"))
 
 
 async def ensure_group(redis: Redis, stream: str) -> None:
@@ -153,12 +181,16 @@ async def deliver_batch(redis, sessions, stream, messages, reclaimed=False):
 async def consume(redis: Redis, sessions, stream: str, consumer: str) -> None:
     cursor = "0-0"
     next_claim = 0.0
+    next_sample = 0.0
     group_ready = False
     while True:
         try:
             if not group_ready:
                 await ensure_group(redis, stream)
                 group_ready = True
+            if monotonic() >= next_sample:
+                await refresh_queue_length(redis, stream)
+                next_sample = monotonic() + QUEUE_SAMPLE_SECONDS
             if monotonic() >= next_claim:
                 cursor, messages, _ = await redis.xautoclaim(
                     stream, GROUP, consumer, RETRY_IDLE_MS, start_id=cursor, count=BATCH_SIZE,

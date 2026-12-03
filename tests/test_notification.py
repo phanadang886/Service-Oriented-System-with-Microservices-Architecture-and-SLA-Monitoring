@@ -17,6 +17,15 @@ from services.notification.app import worker
 from services.notification.app.models import Base, DeadLetterEvent, Notification
 
 
+def test_queue_length_includes_unread_lag_and_clamps_negative():
+    assert worker.queue_length(pending=0, lag=0) == 0
+    assert worker.queue_length(pending=3, lag=5) == 8
+    assert worker.queue_length(pending=2, lag=None) == 2
+    assert worker.queue_length(pending=1, lag=-7) == 1
+    assert worker.record_queue_length(3, 5) == 8
+    assert worker.REDIS_QUEUE._value.get() == 8
+
+
 @pytest_asyncio.fixture
 async def notification_store():
     db_url = os.getenv("TEST_NOTIFICATION_DB_URL")
