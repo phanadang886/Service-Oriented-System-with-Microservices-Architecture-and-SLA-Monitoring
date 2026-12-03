@@ -1,5 +1,6 @@
 """Application entry point."""
 import asyncio
+import logging
 import os
 from contextlib import asynccontextmanager
 
@@ -12,7 +13,7 @@ from redis.asyncio.retry import Retry
 from redis.backoff import NoBackoff
 
 from services.booking.app.api.health import router as health_router
-from services.booking.app.database import sessions
+from services.booking.app.database import engine, sessions
 from services.booking.app.events import relay_events
 from services.booking.app.routers.booking import router as booking_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
@@ -22,6 +23,7 @@ from services.common.middleware import RequestIDMiddleware
 CUSTOM_PROMETHEUS_BUCKETS = (0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0, 2.0)
 
 SERVICE_PREFIX = os.getenv("SERVICE_PREFIX", "")
+logger = logging.getLogger("uvicorn.error").getChild("booking")
 
 
 @asynccontextmanager
@@ -41,6 +43,11 @@ async def lifespan(app: FastAPI):
                 await asyncio.wait_for(relay, timeout=5)
             except TimeoutError:
                 pass
+            finally:
+                try:
+                    await asyncio.wait_for(engine.dispose(), timeout=4)
+                except TimeoutError:
+                    logger.warning("Booking database pool cleanup timed out")
 
 
 app = FastAPI(

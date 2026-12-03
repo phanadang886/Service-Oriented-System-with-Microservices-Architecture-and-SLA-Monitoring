@@ -5,7 +5,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 
 from services.catalog.app.booking_lookup import router as booking_lookup_router
 from services.catalog.app.config import settings
-from services.catalog.app.database import init_db
+from services.catalog.app.database import engine, init_db
 from services.catalog.app.routers.catalog import router as catalog_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
@@ -19,7 +19,10 @@ async def lifespan(app: FastAPI):
         await init_db()
     except Exception as e:
         print(f"[catalog-service] DB init warning (sẽ dùng migration khi lên Docker): {e}")
-    yield
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 app = FastAPI(

@@ -25,4 +25,4 @@ RUN chmod +x /workspace/service-entrypoint.sh
 EXPOSE 8004
 
 ENTRYPOINT ["/workspace/service-entrypoint.sh"]
-CMD ["uvicorn", "services.notification.app.main:app", "--host", "0.0.0.0", "--port", "8004"]
+CMD ["uvicorn", "services.notification.app.main:app", "--host", "0.0.0.0", "--port", "8004", "--timeout-graceful-shutdown", "20"]

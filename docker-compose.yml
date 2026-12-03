@@ -61,6 +61,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   catalog-service:
@@ -87,6 +88,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   booking-service:
@@ -116,6 +118,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    stop_grace_period: 30s
     restart: unless-stopped
     # No container_name - this is the service scaled in week 4
 
@@ -138,6 +141,7 @@ services:
       timeout: 3s
       retries: 5
       start_period: 10s
+    stop_grace_period: 30s
     restart: unless-stopped
 
   # ---------------------------------------------------------
