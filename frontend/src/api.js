@@ -113,7 +113,7 @@ export async function bookAppointment(doctor_id, slot_id, note = '') {
   });
 }
 
-export async function fetchMyAppointments(page = 1, limit = 20, signal) {
+export async function fetchMyAppointments({ page = 1, limit = 100, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   return await apiRequest(`/booking/appointments/my?${params}`, { signal });
 }

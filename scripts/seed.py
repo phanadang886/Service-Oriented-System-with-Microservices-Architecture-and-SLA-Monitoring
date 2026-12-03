@@ -3,6 +3,7 @@
 Chay tu thu muc goc du an:
     python scripts/seed.py              # nap them, bo qua ban ghi da co
     python scripts/seed.py --reset      # xoa du lieu cu roi nap lai
+    python scripts/seed.py --check-idempotent  # chay them mot luot de kiem tra
 
 Du lieu that: khoa va bac si trong data/*.csv (nguon ghi o data/SOURCES.md).
 Du lieu mo phong: gia kham, khung gio, tai khoan thu nghiem, lich hen thu.
@@ -18,7 +19,8 @@ import os
 import random
 import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from contextlib import ExitStack, closing
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -30,7 +32,7 @@ load_dotenv(ROOT / ".env")
 
 DATA_DIR = ROOT / "data"
 
-# Gio lam viec mo phong: sang 8:00-11:30, chieu 14:00-17:30, moi khung 30 phut.
+# Gio lam viec mo phong: sang 8:00-11:00, chieu 14:00-17:00, moi khung 30 phut.
 MORNING_HOURS = (8, 9, 10)
 AFTERNOON_HOURS = (14, 15, 16)
 SLOT_MINUTES = 30
@@ -40,6 +42,11 @@ TEST_PATIENTS = 10
 TEST_APPOINTMENTS = 20
 
 VN_TZ = timezone(timedelta(hours=7))
+SEED_TABLES = {
+    "booking": ("appointments",),
+    "catalog": ("time_slots", "doctors", "departments"),
+    "auth": ("users",),
+}
 
 
 def database_url(env_name: str) -> str:
@@ -83,12 +90,25 @@ def fake_password_hash() -> str:
 
 def reset(conns: dict[str, psycopg.Connection]) -> None:
     """Xoa du lieu theo thu tu phu thuoc khoa ngoai."""
+    for service, tables in SEED_TABLES.items():
+        with conns[service].cursor() as cur:
+            # Chi dung ten bang co dinh ben tren; khong xoa lan sang bang khac.
+            cur.execute(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY")
     with conns["booking"].cursor() as cur:
-        cur.execute("TRUNCATE appointments RESTART IDENTITY CASCADE")
-    with conns["catalog"].cursor() as cur:
-        cur.execute("TRUNCATE time_slots, doctors, departments RESTART IDENTITY CASCADE")
-    with conns["auth"].cursor() as cur:
-        cur.execute("TRUNCATE users RESTART IDENTITY CASCADE")
+        cur.execute("SELECT to_regclass(%s)", ("public.booking_outbox",))
+        if cur.fetchone()[0] is not None:
+            cur.execute("TRUNCATE booking_outbox RESTART IDENTITY")
+
+
+def missing_seed_tables(conns: dict[str, psycopg.Connection]) -> list[str]:
+    missing = []
+    for service, tables in SEED_TABLES.items():
+        with conns[service].cursor() as cur:
+            for table in tables:
+                cur.execute("SELECT to_regclass(%s)", (f"public.{table}",))
+                if cur.fetchone()[0] is None:
+                    missing.append(f"{service}: {table}")
+    return missing
 
 
 def seed_departments(conn: psycopg.Connection) -> dict[str, str]:
@@ -110,7 +130,6 @@ def seed_departments(conn: psycopg.Connection) -> dict[str, str]:
             )
             mapping[row["name"]] = cur.fetchone()[0]
 
-    conn.commit()
     return mapping
 
 
@@ -156,15 +175,15 @@ def seed_doctors(conn: psycopg.Connection, departments: dict[str, str]) -> list[
             )
             doctor_ids.append(cur.fetchone()[0])
 
-    conn.commit()
     return doctor_ids
 
 
-def build_slot_times() -> list[tuple[datetime, datetime]]:
-    """Sinh khung gio cho 5 ngay lam viec ke tiep, bo Thu Bay va Chu Nhat."""
-    today = datetime.now(VN_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
+def build_slot_times(first_day: date | None = None) -> list[tuple[datetime, datetime]]:
+    """Sinh khung gio cho 5 ngay lam viec, bo Thu Bay va Chu Nhat."""
+    if first_day is None:
+        first_day = datetime.now(VN_TZ).date() + timedelta(days=1)
     result: list[tuple[datetime, datetime]] = []
-    day = today
+    day = datetime.combine(first_day, datetime.min.time(), tzinfo=VN_TZ) - timedelta(days=1)
     workdays = 0
 
     while workdays < SLOT_DAYS:
@@ -181,27 +200,56 @@ def build_slot_times() -> list[tuple[datetime, datetime]]:
     return result
 
 
-def seed_slots(conn: psycopg.Connection, doctor_ids: list[str]) -> list[tuple[str, str]]:
+def seed_window_start(conn: psycopg.Connection, doctor_ids: list[str]) -> date | None:
+    """Giu moc lich da co cua cac bac si trong CSV khi chay lai khong reset."""
+    if not doctor_ids:
+        return None
+    placeholders = ", ".join(["%s"] * len(doctor_ids))
+    with conn.cursor() as cur:
+        cur.execute(
+            f"SELECT start_time FROM time_slots WHERE doctor_id IN ({placeholders}) "
+            "ORDER BY start_time LIMIT 1",
+            tuple(doctor_ids),
+        )
+        earliest = cur.fetchone()
+    return earliest[0].astimezone(VN_TZ).date() if earliest else None
+
+
+def seed_slots(
+    conn: psycopg.Connection,
+    doctor_ids: list[str],
+    times: list[tuple[datetime, datetime]] | None = None,
+) -> list[tuple[str, str]]:
     """Tra ve danh sach (slot_id, doctor_id) de dung cho lich hen thu.
 
-    Khung gio chua co rang buoc unique, nen kiem tra theo bac si: bac si nao
-    da co khung gio thi bo qua, tranh chay lai sinh them hang nghin dong.
+    Khung gio chua co rang buoc unique, nen kiem tra tung khung theo bac si.
+    Dung lai khung trung khop, bo qua khung chong lan va them khung con thieu.
     """
-    times = build_slot_times()
+    if times is None:
+        times = build_slot_times()
     slots: list[tuple[str, str]] = []
+    now = datetime.now(timezone.utc)
 
     with conn.cursor() as cur:
         for doctor_id in doctor_ids:
             cur.execute(
-                "SELECT id FROM time_slots WHERE doctor_id = %s ORDER BY start_time",
+                "SELECT id, start_time, end_time, is_available FROM time_slots "
+                "WHERE doctor_id = %s ORDER BY id",
                 (doctor_id,),
             )
-            existing = [row[0] for row in cur.fetchall()]
-            if existing:
-                slots.extend((slot_id, doctor_id) for slot_id in existing)
-                continue
+            existing = {
+                (start, end): (slot_id, available)
+                for slot_id, start, end, available in cur.fetchall()
+            }
 
             for start, end in times:
+                if (start, end) in existing:
+                    slot_id, available = existing[start, end]
+                    if available:
+                        slots.append((slot_id, doctor_id))
+                    continue
+                if any(old_start < end and old_end > start for old_start, old_end in existing):
+                    continue
                 slot_id = str(uuid.uuid4())
                 cur.execute(
                     """
@@ -209,11 +257,11 @@ def seed_slots(conn: psycopg.Connection, doctor_ids: list[str]) -> list[tuple[st
                         (id, doctor_id, start_time, end_time, is_available, created_at)
                     VALUES (%s, %s, %s, %s, TRUE, %s)
                     """,
-                    (slot_id, doctor_id, start, end, datetime.now(timezone.utc)),
+                    (slot_id, doctor_id, start, end, now),
                 )
+                existing[start, end] = (slot_id, True)
                 slots.append((slot_id, doctor_id))
 
-    conn.commit()
     return slots
 
 
@@ -259,7 +307,6 @@ def seed_users(conn: psycopg.Connection) -> tuple[list[str], dict[str, str]]:
             if role == "PATIENT":
                 patients.append(user_id)
 
-    conn.commit()
     return patients, by_email
 
 
@@ -276,12 +323,13 @@ def seed_appointments(
     if not slots or not patients:
         return 0
 
-    random.seed(20261124)  # cung du lieu moi lan chay --reset
-    chosen = random.sample(slots, k=min(TEST_APPOINTMENTS, len(slots)))
+    rng = random.Random(20261124)  # cung cach chon khi danh sach khung gio khong doi
+    chosen = rng.sample(slots, k=min(TEST_APPOINTMENTS, len(slots)))
     created = 0
 
     with conn.cursor() as cur:
-        for slot_id, doctor_id in chosen:
+        for index, (slot_id, doctor_id) in enumerate(chosen):
+            patient_id = rng.choice(patients)
             # Khung da co lich (CONFIRMED hoac CANCELLED) thi bo qua de chay
             # lai khong sinh ban ghi trung.
             cur.execute(
@@ -292,7 +340,7 @@ def seed_appointments(
                 continue
 
             # Gia lap mot phan lich da huy de du lieu co ca hai trang thai.
-            status = "CANCELLED" if created % 5 == 0 else "CONFIRMED"
+            status = "CANCELLED" if index % 5 == 0 else "CONFIRMED"
             cur.execute(
                 """
                 INSERT INTO appointments
@@ -302,7 +350,7 @@ def seed_appointments(
                 """,
                 (
                     str(uuid.uuid4()),
-                    random.choice(patients),
+                    patient_id,
                     doctor_id,
                     slot_id,
                     status,
@@ -312,7 +360,6 @@ def seed_appointments(
             if cur.rowcount:
                 created += 1
 
-    conn.commit()
     return created
 
 
@@ -378,56 +425,114 @@ def verify(conns: dict[str, psycopg.Connection]) -> dict[str, int]:
     return result
 
 
+def seed_all(
+    conns: dict[str, psycopg.Connection],
+    times: list[tuple[datetime, datetime]] | None = None,
+    start: date | None = None,
+) -> list[tuple[datetime, datetime]]:
+    print("Nap khoa...")
+    departments = seed_departments(conns["catalog"])
+    print(f"  {len(departments)} khoa")
+
+    print("Nap bac si...")
+    doctor_ids = seed_doctors(conns["catalog"], departments)
+    print(f"  {len(doctor_ids)} bac si")
+
+    print("Nap khung gio...")
+    if times is None:
+        if start is not None:
+            times = build_slot_times(start)
+        else:
+            # Giu moc lich da co khi nap lai khong reset, de chay lai khong sinh them khung.
+            times = build_slot_times(seed_window_start(conns["catalog"], doctor_ids))
+    slots = seed_slots(conns["catalog"], doctor_ids, times)
+    print(f"  {len(slots)} khung gio kha dung cho lich hen thu")
+
+    print("Nap tai khoan thu nghiem...")
+    patients, _ = seed_users(conns["auth"])
+    print(f"  {len(patients)} benh nhan + 1 bac si + 1 quan tri")
+
+    print("Nap lich hen thu...")
+    created = seed_appointments(conns["booking"], slots, patients)
+    print(f"  {created} lich hen moi")
+    return times
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Nap du lieu mau cho he thong.")
     parser.add_argument(
         "--reset",
         action="store_true",
-        help="Xoa du lieu cu truoc khi nap (chay lai nhieu lan khong nhan ban)",
+        help="Xoa toan bo du lieu trong cac bang seed truoc khi nap. Chi dung voi DB thu nghiem.",
+    )
+    parser.add_argument(
+        "--check-idempotent",
+        action="store_true",
+        help="Nap lai khong reset, so sanh so dong va hoan tac luot kiem tra.",
+    )
+    parser.add_argument(
+        "--start-date",
+        type=date.fromisoformat,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help="Ngay lam viec dau tien khi nap khung gio (mac dinh: ngay mai, bo qua cuoi tuan).",
     )
     args = parser.parse_args()
 
-    conns = {
-        "auth": psycopg.connect(database_url("AUTH_DB_URL"), autocommit=False),
-        "catalog": psycopg.connect(database_url("CATALOG_DB_URL"), autocommit=False),
-        "booking": psycopg.connect(database_url("BOOKING_DB_URL"), autocommit=False),
-    }
+    with ExitStack() as stack:
+        conns = {
+            service: stack.enter_context(closing(psycopg.connect(
+                database_url(f"{service.upper()}_DB_URL"), autocommit=False,
+            )))
+            for service in SEED_TABLES
+        }
+        missing = missing_seed_tables(conns)
+        if missing:
+            print(f"Thieu bang: {', '.join(missing)}. Chay alembic upgrade head cho service tuong ung.",
+                  file=sys.stderr)
+            return 1
 
-    try:
         if args.reset:
             print("Xoa du lieu cu...")
             reset(conns)
 
-        print("Nap khoa...")
-        departments = seed_departments(conns["catalog"])
-        print(f"  {len(departments)} khoa")
-
-        print("Nap bac si...")
-        doctor_ids = seed_doctors(conns["catalog"], departments)
-        print(f"  {len(doctor_ids)} bac si")
-
-        print("Nap khung gio...")
-        slots = seed_slots(conns["catalog"], doctor_ids)
-        print(f"  {len(slots)} khung gio")
-
-        print("Nap tai khoan thu nghiem...")
-        patients, _ = seed_users(conns["auth"])
-        print(f"  {len(patients)} benh nhan + 1 bac si + 1 quan tri")
-
-        print("Nap lich hen thu...")
-        created = seed_appointments(conns["booking"], slots, patients)
-        print(f"  {created} lich hen")
+        times = seed_all(conns, start=args.start_date)
+        counts = verify(conns)
+        # Luu du lieu duoc tham chieu truoc, lich hen sau. Moi DB co transaction rieng.
+        committed = []
+        for service in ("auth", "catalog", "booking"):
+            try:
+                conns[service].commit()
+            except psycopg.Error as exc:
+                print(
+                    f"Loi commit {service}: {exc}. Da commit: {', '.join(committed) or '(khong)'}. "
+                    "Kiem tra lai du lieu truoc khi chay tiep.",
+                    file=sys.stderr,
+                )
+                return 1
+            committed.append(service)
 
         print("Xoa cache danh muc...")
         clear_catalog_cache()
 
         print("\nKet qua trong database:")
-        for label, count in verify(conns).items():
+        for label, count in counts.items():
             print(f"  {label:12} {count}")
 
-    finally:
-        for conn in conns.values():
-            conn.close()
+        if args.check_idempotent:
+            print("\nKiem tra luot 2 (khong reset)...")
+            seed_all(conns, times, start=args.start_date)
+            checked = verify(conns)
+            for conn in conns.values():
+                conn.rollback()
+            changed = [
+                f"{label}: {count} -> {checked[label]}"
+                for label, count in counts.items() if checked[label] != count
+            ]
+            if changed:
+                print(f"KHONG DAT: {', '.join(changed)}. Da hoan tac luot 2.", file=sys.stderr)
+                return 1
+            print("DAT: luot 2 khong doi so ban ghi.")
 
     return 0
 

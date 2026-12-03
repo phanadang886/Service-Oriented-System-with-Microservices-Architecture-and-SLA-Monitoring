@@ -4,7 +4,7 @@ from fastapi.exceptions import RequestValidationError
 from prometheus_fastapi_instrumentator import Instrumentator
 
 from services.auth.app.config import settings
-from services.auth.app.database import init_db
+from services.auth.app.database import engine, init_db
 from services.auth.app.routers.auth import router as auth_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
@@ -20,7 +20,10 @@ async def lifespan(app: FastAPI):
         await init_db()
     except Exception as e:
         print(f"[auth-service] DB init warning (sẽ dùng migration khi lên Docker): {e}")
-    yield
+    try:
+        yield
+    finally:
+        await engine.dispose()
 
 
 app = FastAPI(

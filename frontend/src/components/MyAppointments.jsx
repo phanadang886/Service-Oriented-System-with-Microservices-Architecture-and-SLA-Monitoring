@@ -1,154 +1,219 @@
-import React, { useState, useEffect } from 'react';
-import { fetchMyAppointments, cancelAppointment } from '../api';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { cancelAppointment, fetchMyAppointments } from '../api';
+import { Notice, SkeletonRows, appointmentCode, splitDate } from './shared';
 
-export default function MyAppointments({ user, onOpenAuth }) {
+const STATUS_LABEL = {
+  CONFIRMED: 'Đã xác nhận',
+  CANCELLED: 'Đã huỷ',
+  PENDING: 'Chờ xác nhận',
+};
+
+const FILTERS = [
+  { key: '', label: 'Tất cả' },
+  { key: 'CONFIRMED', label: 'Sắp tới' },
+  { key: 'CANCELLED', label: 'Đã huỷ' },
+];
+
+function isUpcoming(item) {
+  return item.status === 'CONFIRMED' && Date.parse(item.slot?.start_time) > Date.now();
+}
+
+function hasStarted(item) {
+  return Date.parse(item.slot?.start_time) <= Date.now();
+}
+
+export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
   const [appointments, setAppointments] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [actionLoading, setActionLoading] = useState(false);
-  const [msg, setMsg] = useState({ text: '', type: '' });
-  const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [reload, setReload] = useState(0);
-  const [loadError, setLoadError] = useState('');
-  const limit = 20;
+  const [filter, setFilter] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [busyId, setBusyId] = useState(null);
+  const [confirmId, setConfirmId] = useState(null);
+  const [flash, setFlash] = useState('');
+  const [needsAuth, setNeedsAuth] = useState(false);
+  const activeRequest = useRef(null);
+
+  const load = useCallback(async () => {
+    if (!user) return;
+    activeRequest.current?.abort();
+    const request = new AbortController();
+    activeRequest.current = request;
+    setLoading(true);
+    setError('');
+    setNeedsAuth(false);
+    try {
+      const limit = 100;
+      const items = [];
+      for (let page = 1; ; page++) {
+        const data = await fetchMyAppointments({ page, limit, signal: request.signal });
+        if (request.signal.aborted) return;
+        items.push(...data.items);
+        if (page * limit >= data.total || !data.items.length) break;
+      }
+      setAppointments([...new Map(items.map(item => [item.id, item])).values()]);
+    } catch (err) {
+      if (request.signal.aborted) return;
+      setAppointments([]);
+      setNeedsAuth(err.status === 401);
+      setError(err.status === 401 ? 'Phiên đăng nhập đã hết hạn.' : 'Không tải được danh sách. Lịch đã đặt vẫn được giữ nguyên.');
+    } finally {
+      if (!request.signal.aborted) setLoading(false);
+    }
+  }, [user]);
 
   useEffect(() => {
-    if (!user?.id) return;
-    const controller = new AbortController();
-    setLoading(true);
-    setLoadError('');
-    fetchMyAppointments(page, limit, controller.signal)
-      .then(data => {
-        if (controller.signal.aborted) return;
-        setAppointments(data.items);
-        setTotal(data.total);
-      })
-      .catch(err => {
-        if (controller.signal.aborted) return;
-        setAppointments([]);
-        setTotal(0);
-        setLoadError('Chưa thể tải lịch khám. ' + (err.detail || err.message));
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [user?.id, page, reload]);
+    load();
+    return () => activeRequest.current?.abort();
+  }, [load]);
 
-  async function handleCancel(id) {
-    if (!window.confirm('Bạn có chắc chắn muốn hủy lịch khám này không?')) return;
-    setActionLoading(true);
-    setMsg({ text: '', type: '' });
+  async function cancel(item) {
+    if (busyId !== null) return;
+    if (hasStarted(item)) {
+      setConfirmId(null);
+      setError('Lịch này đã đến giờ khám.');
+      return;
+    }
+    setBusyId(item.id);
+    setError('');
+    setFlash('');
     try {
-      await cancelAppointment(id);
-      setMsg({ text: 'Hủy lịch hẹn thành công!', type: 'success' });
-      setReload(value => value + 1);
+      await cancelAppointment(item.id);
+      setFlash('Đã huỷ lịch. Khung giờ được mở lại cho người khác.');
+      await load();
     } catch (err) {
-      setMsg({ text: 'Lỗi hủy lịch: ' + (err.detail || err.message), type: 'error' });
+      if (err.code === 'ALREADY_CANCELLED') {
+        setFlash('Lịch này đã huỷ trước đó.');
+        await load();
+      } else if (err.status === 401) {
+        setNeedsAuth(true);
+        setError('Phiên đăng nhập đã hết hạn.');
+        onOpenAuth();
+      } else {
+        setError(err.detail || 'Không huỷ được lịch này.');
+      }
     } finally {
-      setActionLoading(false);
+      setBusyId(null);
+      setConfirmId(null);
     }
   }
 
   if (!user) {
     return (
-      <div style={{ maxWidth: '800px', margin: '40px auto', textAlign: 'center', padding: '40px' }}>
-        <h2 style={{ fontSize: '20px', fontWeight: '700', marginBottom: '12px' }}>Vui lòng đăng nhập</h2>
-        <p style={{ color: '#64748b', marginBottom: '20px' }}>Bạn cần đăng nhập tài khoản để xem các lịch khám đã đặt.</p>
-        <button
-          onClick={onOpenAuth}
-          style={{ padding: '10px 24px', backgroundColor: '#0284c7', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: '600' }}
-        >
-          Đăng nhập ngay
-        </button>
+      <div className="shell">
+        <div className="empty page-block">
+          <h1>Cần đăng nhập</h1>
+          <p>Lịch hẹn gắn với tài khoản của bạn. Đăng nhập để xem và huỷ lịch.</p>
+          <button className="btn btn--primary" onClick={onOpenAuth}>Đăng nhập</button>
+        </div>
       </div>
     );
   }
 
+  const upcoming = appointments.filter(isUpcoming);
+  const visible = filter === 'CONFIRMED' ? upcoming : filter ? appointments.filter(item => item.status === filter) : appointments;
+
   return (
-    <div style={{ maxWidth: '900px', margin: '32px auto', padding: '0 24px' }}>
-      <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a', marginBottom: '8px' }}>
-        Lịch khám của tôi
-      </h1>
-      <p style={{ fontSize: '14px', color: '#64748b', marginBottom: '24px' }}>
-        Theo dõi trạng thái các lịch khám đã xác nhận và hủy lịch khi cần thiết
-      </p>
-
-      {msg.text && (
-        <div style={{
-          padding: '12px 16px', borderRadius: '8px', marginBottom: '20px', fontSize: '14px', fontWeight: '500',
-          backgroundColor: msg.type === 'error' ? '#fee2e2' : (msg.type === 'success' ? '#dcfce7' : '#e0f2fe'),
-          color: msg.type === 'error' ? '#b91c1c' : (msg.type === 'success' ? '#15803d' : '#0369a1'),
-          border: `1px solid ${msg.type === 'error' ? '#ef4444' : (msg.type === 'success' ? '#22c55e' : '#38bdf8')}`
-        }}>
-          {msg.text}
+    <div className="shell page-block">
+      <header className="page-head">
+        <div>
+          <p className="eyebrow">Hồ sơ đặt lịch</p>
+          <h1>Lịch của tôi</h1>
+          <p className="page-head__sub">
+            Theo dõi lịch khám và chủ động thay đổi kế hoạch của bạn.
+          </p>
         </div>
-      )}
-
-      {loading ? (
-        <p style={{ color: '#64748b' }}>Đang nạp lịch khám...</p>
-      ) : loadError ? (
-        <div role="alert">
-          <p>{loadError}</p>
-          <button type="button" onClick={() => setReload(value => value + 1)}>Thử lại</button>
-        </div>
-      ) : appointments.length === 0 ? (
-        <div style={{
-          backgroundColor: '#fff', padding: '40px', borderRadius: '12px',
-          border: '1px solid #e2e8f0', textAlign: 'center', color: '#64748b'
-        }}>
-          Bạn chưa có lịch hẹn khám nào. Hãy chọn bác sĩ và đặt lịch ngay!
-        </div>
-      ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {appointments.map(item => (
-            <div
-              key={item.id}
-              style={{
-                backgroundColor: '#fff', borderRadius: '10px',
-                border: '1px solid #e2e8f0', padding: '20px',
-                display: 'flex', justifyContent: 'space-between', alignItems: 'center'
-              }}
+        <div className="segmented" role="group" aria-label="Lọc theo trạng thái">
+          {FILTERS.map(option => (
+            <button
+              key={option.key}
+              type="button"
+              aria-pressed={filter === option.key}
+              onClick={() => { setFilter(option.key); setConfirmId(null); }}
             >
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
-                  <span style={{
-                    padding: '3px 8px', borderRadius: '4px', fontSize: '12px', fontWeight: '700',
-                    backgroundColor: item.status === 'CONFIRMED' ? '#dcfce7' : (item.status === 'CANCELLED' ? '#fee2e2' : '#f1f5f9'),
-                    color: item.status === 'CONFIRMED' ? '#15803d' : (item.status === 'CANCELLED' ? '#b91c1c' : '#475569')
-                  }}>
-                    {item.status}
-                  </span>
-                  <span style={{ fontSize: '15px', fontWeight: '600', color: '#0f172a' }}>
-                    Mã hẹn: #{item.id?.slice(0, 8)}
-                  </span>
-                </div>
-                <p style={{ fontSize: '14px', color: '#475569' }}>
-                  Thời gian: {item.slot?.start_time ? new Date(item.slot.start_time).toLocaleString('vi-VN') : 'Theo khung giờ đã chọn'}
-                </p>
-                {item.note && (
-                  <p style={{ fontSize: '13px', color: '#64748b', marginTop: '4px' }}>
-                    Ghi chú: {item.note}
-                  </p>
-                )}
-              </div>
-
-              {item.status !== 'CANCELLED' && (
-                <button
-                  disabled={actionLoading}
-                  onClick={() => handleCancel(item.id)}
-                  style={{
-                    padding: '8px 16px', borderRadius: '6px',
-                    border: '1px solid #fca5a5', backgroundColor: '#fff',
-                    color: '#ef4444', fontWeight: '600', fontSize: '13px'
-                  }}
-                >
-                  Hủy lịch
-                </button>
-              )}
-            </div>
+              {option.label}
+            </button>
           ))}
         </div>
+      </header>
+
+      {error && (
+        <Notice tone="error" title="Không thể hoàn tất thao tác">
+          {error}{' '}
+          <button className="btn btn--secondary btn--sm" onClick={needsAuth ? onOpenAuth : load}>
+            {needsAuth ? 'Đăng nhập' : 'Tải lại lịch hẹn'}
+          </button>
+        </Notice>
+      )}
+      {flash && <Notice tone="ok">{flash}</Notice>}
+
+      {loading ? (
+        <SkeletonRows rows={3} label="Đang tải lịch hẹn" />
+      ) : error && !appointments.length ? null : visible.length === 0 ? (
+        <div className="empty">
+          <h2>{filter ? 'Không có lịch ở trạng thái này' : 'Lịch khám đầu tiên bắt đầu từ đây'}</h2>
+          <p>
+            {filter
+              ? 'Chọn “Tất cả” để xem toàn bộ lịch hẹn.'
+              : 'Chọn một bác sĩ và giữ một khung giờ để bắt đầu.'}
+          </p>
+          {!filter && onBrowse && (
+            <button className="btn btn--primary" onClick={onBrowse}>Tìm bác sĩ</button>
+          )}
+        </div>
+      ) : (
+        <>
+          <p className="results-meta" role="status">{visible.length} lịch hẹn · {upcoming.length} sắp tới</p>
+          <ul className="appointment-list">
+            {visible.map(item => {
+              const when = splitDate(item.slot?.start_time);
+              const cancelled = item.status === 'CANCELLED';
+              const started = hasStarted(item);
+              const confirming = confirmId === item.id;
+              return (
+                <li className={`appt${confirming ? ' appt--confirm' : ''}`} key={item.id}>
+                  <div>
+                    <p className="appt__day">{when.day}</p>
+                    <p className="appt__month">{when.month} {when.weekday}</p>
+                    <p className="appt__time">{when.time || '—'}</p>
+                  </div>
+                  <div>
+                    <p className="appt__code">Mã {appointmentCode(item.id)}</p>
+                    <p className="appt__badge">
+                      <span className={`badge badge--${item.status.toLowerCase()}`}>
+                        {STATUS_LABEL[item.status] || item.status}
+                      </span>
+                    </p>
+                    {item.note && <p className="appt__note">Ghi chú: {item.note}</p>}
+                    {cancelled && item.cancel_reason && (
+                      <p className="appt__note">Lý do huỷ: {item.cancel_reason}</p>
+                    )}
+                  </div>
+                  <div className="appt__actions">
+                    {cancelled || started ? (
+                      <span className="appt__inactive">
+                        {cancelled ? 'Đã huỷ · không thể thao tác' : 'Đã đến giờ khám'}
+                      </span>
+                    ) : confirming ? (
+                      <div className="appt__confirm">
+                        <span className="appt__confirm-text">Huỷ lịch này?</span>
+                        <button className="btn btn--danger btn--sm" disabled={busyId === item.id} onClick={() => cancel(item)}>
+                          {busyId === item.id ? 'Đang huỷ…' : 'Xác nhận huỷ'}
+                        </button>
+                        <button className="btn btn--quiet btn--sm" disabled={busyId === item.id} onClick={() => setConfirmId(null)}>
+                          Giữ lịch
+                        </button>
+                      </div>
+                    ) : (
+                      <button className="btn btn--danger btn--sm" disabled={busyId !== null} onClick={() => setConfirmId(item.id)}>
+                        Huỷ lịch
+                      </button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
       {total > limit && (
         <nav aria-label="Phân trang lịch khám" style={{ display: 'flex', gap: '12px', alignItems: 'center', marginTop: '16px' }}>

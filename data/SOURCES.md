@@ -17,7 +17,7 @@ Nếu trang đổi nội dung, `source_url` vẫn là chỗ kiểm tra lại.
 |---|---|---|
 | `doctors.price` | Theo học hàm/học vị (250.000 – 450.000) | Website không công bố giá từng bác sĩ |
 | `departments.description` | Nhóm tự viết một dòng | Chỉ để hiển thị |
-| `time_slots` | Sinh theo quy tắc 8:00–11:30 và 14:00–17:30, thứ 2–6 | Không có lịch làm việc thật của từng bác sĩ |
+| `time_slots` | Mỗi khung 30 phút, từ 8:00–11:00 và 14:00–17:00, thứ 2–6 | Không có lịch làm việc thật của từng bác sĩ |
 | `users` | Tài khoản thử nghiệm | Không dùng dữ liệu bệnh nhân thật |
 | `appointments` | Sinh cho kiểm thử | Không dùng lịch hẹn thật |
 

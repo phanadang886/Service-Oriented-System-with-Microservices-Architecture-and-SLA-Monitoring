@@ -1,23 +1,31 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Navbar from './components/Navbar';
 import DoctorList from './components/DoctorList';
 import BookingModal from './components/BookingModal';
 import LoginModal from './components/LoginModal';
 import MyAppointments from './components/MyAppointments';
-import { getStoredUser, getCurrentUser, logoutUser } from './api';
+import { getCurrentUser, getStoredUser, logoutUser } from './api';
+import './styles.css';
 
 export default function App() {
   const [user, setUser] = useState(() => getStoredUser());
   const [activeTab, setActiveTab] = useState('doctors');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
+  const dialogTrigger = useRef(null);
+
+  useLayoutEffect(() => {
+    if (!isAuthOpen && !selectedDoctor && dialogTrigger.current) {
+      (dialogTrigger.current.isConnected ? dialogTrigger.current : document.getElementById('main-content'))?.focus();
+      dialogTrigger.current = null;
+    }
+  }, [isAuthOpen, selectedDoctor]);
 
   useEffect(() => {
-    // Tự động kiểm tra token khi load trang
+    if (!getStoredUser()) return;
     getCurrentUser()
-      .then(userData => setUser(userData))
+      .then(setUser)
       .catch(() => {
-        // Token hết hạn hoặc không hợp lệ
         logoutUser();
         setUser(null);
       });
@@ -29,47 +37,70 @@ export default function App() {
     setActiveTab('doctors');
   }
 
+  function handleLoginSuccess() {
+    setUser(getStoredUser());
+    getCurrentUser()
+      .then(currentUser => { if (getStoredUser()) setUser(currentUser); })
+      .catch(() => {});
+  }
+
+  function openAuth() {
+    if (!selectedDoctor) dialogTrigger.current = document.activeElement;
+    setIsAuthOpen(true);
+  }
+
+  function openBooking(doctor) {
+    dialogTrigger.current = document.activeElement;
+    setSelectedDoctor(doctor);
+  }
+
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+    <div className="app">
       <Navbar
         user={user}
         activeTab={activeTab}
         setActiveTab={setActiveTab}
-        onOpenAuth={() => setIsAuthOpen(true)}
+        onOpenAuth={openAuth}
         onLogout={handleLogout}
       />
 
-      <main style={{ flex: 1 }}>
-        {activeTab === 'doctors' && (
-          <DoctorList onSelectDoctor={doc => setSelectedDoctor(doc)} />
-        )}
+      <main className="app__main" id="main-content" tabIndex={-1}>
+        {activeTab === 'doctors' && <DoctorList onSelectDoctor={openBooking} />}
         {activeTab === 'my-appointments' && (
-          <MyAppointments key={user?.id} user={user} onOpenAuth={() => setIsAuthOpen(true)} />
+          <MyAppointments
+            key={user?.id ?? 'guest'}
+            user={user}
+            onOpenAuth={openAuth}
+            onBrowse={() => setActiveTab('doctors')}
+          />
         )}
       </main>
 
-      <BookingModal
+      <footer className="colophon">
+        <div className="shell colophon__inner">
+          <strong>MedBooking / Đặt lịch an tâm, chủ động chăm sóc</strong>
+          <span>Dữ liệu minh họa. Phí khám chưa bao gồm xét nghiệm và thuốc.</span>
+        </div>
+      </footer>
+
+      {selectedDoctor && <BookingModal
+        key={selectedDoctor.id}
         doctor={selectedDoctor}
-        isOpen={!!selectedDoctor}
+        isOpen={!isAuthOpen}
         onClose={() => setSelectedDoctor(null)}
         user={user}
-        onOpenAuth={() => setIsAuthOpen(true)}
-      />
+        onOpenAuth={openAuth}
+        onViewAppointments={() => {
+          setSelectedDoctor(null);
+          setActiveTab('my-appointments');
+        }}
+      />}
 
-      <LoginModal
+      {isAuthOpen && <LoginModal
         isOpen={isAuthOpen}
         onClose={() => setIsAuthOpen(false)}
-        onLoginSuccess={() => {
-          getCurrentUser().then(userData => setUser(userData)).catch(() => {});
-        }}
-      />
-
-      <footer style={{
-        textAlign: 'center', padding: '24px',
-        borderTop: '1px solid #e2e8f0', color: '#94a3b8', fontSize: '13px'
-      }}>
-        Hệ thống đặt lịch khám bệnh trực tuyến • Đồ án Khoa học Dịch vụ • Kiến trúc Vi dịch vụ
-      </footer>
+        onLoginSuccess={handleLoginSuccess}
+      />}
     </div>
   );
 }
