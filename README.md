@@ -519,6 +519,8 @@ Dự án thuộc hướng **Backend / Platform**. Nếu muốn hướng Data Eng
 | `docs/api-spec.md` | Đặc tả endpoint từng service — đọc trước khi code |
 | `docs/architecture.md` | Sơ đồ kiến trúc chi tiết + quyết định thiết kế |
 | `docs/ghi-chu-quyet-dinh.md` | 11 quyết định kỹ thuật và lý do |
+| [`docs/bao-cao-du-an.md`](docs/bao-cao-du-an.md) | Báo cáo chung: kiến trúc, quyết định kỹ thuật, số liệu thực nghiệm và SLO |
+| [`docs/ket-qua-kiem-thu.md`](docs/ket-qua-kiem-thu.md) | Kết quả chạy thật, cách tái hiện và dữ liệu cần thu để viết báo cáo |
 | `AGENT.md` | Context dự án cho AI hỗ trợ |
 
 ## 16. Hướng dẫn cài đặt và khởi chạy hệ thống (1 câu lệnh)
