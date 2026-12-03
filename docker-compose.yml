@@ -50,6 +50,8 @@ services:
       JWT_SECRET_KEY: ${JWT_SECRET}
       JWT_ALGORITHM: ${JWT_ALGORITHM}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
@@ -71,6 +73,8 @@ services:
       CATALOG_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${CATALOG_DB_NAME}
       REDIS_URL: ${REDIS_URL}
       CATALOG_CACHE_TTL_SECONDS: ${CATALOG_CACHE_TTL_SECONDS}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-10}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-20}
       JWT_SECRET_KEY: ${JWT_SECRET}
       JWT_ALGORITHM: ${JWT_ALGORITHM}
     depends_on:
@@ -93,6 +97,8 @@ services:
       ALEMBIC_CONFIG: /workspace/services/booking/alembic.ini
       ALEMBIC_DB_HOST: postgres
       BOOKING_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${BOOKING_DB_NAME}
+      DB_POOL_SIZE: ${BOOKING_DB_POOL_SIZE:-5}
+      DB_MAX_OVERFLOW: ${BOOKING_DB_MAX_OVERFLOW:-5}
       REDIS_URL: ${REDIS_URL}
       BOOKING_EVENTS_STREAM: ${BOOKING_EVENTS_STREAM}
       JWT_SECRET_KEY: ${JWT_SECRET}
