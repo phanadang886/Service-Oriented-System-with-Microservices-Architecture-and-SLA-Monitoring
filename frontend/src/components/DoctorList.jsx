@@ -1,217 +1,254 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { fetchDepartments, fetchDoctors } from '../api';
+import { Notice, SkeletonRows, formatPrice } from './shared';
+
+const PAGE_SIZE_DESKTOP = 5;
+const PAGE_SIZE_MOBILE = 3;
+
+function usePageSize() {
+  const [size, setSize] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 900px)').matches
+      ? PAGE_SIZE_MOBILE
+      : PAGE_SIZE_DESKTOP
+  );
+  useEffect(() => {
+    const query = window.matchMedia('(max-width: 900px)');
+    const onChange = event => setSize(event.matches ? PAGE_SIZE_MOBILE : PAGE_SIZE_DESKTOP);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
+  return size;
+}
 
 export default function DoctorList({ onSelectDoctor }) {
+  const limit = usePageSize();
   const [departments, setDepartments] = useState([]);
-  const [selectedDept, setSelectedDept] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
+  const [departmentId, setDepartmentId] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [query, setQuery] = useState('');
   const [doctors, setDoctors] = useState([]);
+  const [total, setTotal] = useState(null);
+  const [catalogTotal, setCatalogTotal] = useState(null);
   const [page, setPage] = useState(1);
-  const [total, setTotal] = useState(0);
-  const [limit] = useState(12);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [departmentError, setDepartmentError] = useState(false);
+  const [retry, setRetry] = useState(0);
 
   useEffect(() => {
-    loadDepartments();
-  }, []);
+    let current = true;
+    setDepartmentError(false);
+    fetchDepartments(1, 100)
+      .then(data => { if (current) setDepartments(data.items || []); })
+      .catch(() => { if (current) setDepartmentError(true); });
+    return () => { current = false; };
+  }, [retry]);
 
   useEffect(() => {
-    loadDoctors();
-  }, [selectedDept, page]);
-
-  async function loadDepartments() {
-    try {
-      const data = await fetchDepartments(1, 100);
-      setDepartments(data.items || []);
-    } catch (err) {
-      console.error('Lỗi tải danh sách khoa:', err);
-    }
-  }
-
-  async function loadDoctors(searchParam = searchQuery) {
+    let cancelled = false;
     setLoading(true);
-    try {
-      const data = await fetchDoctors({
-        department_id: selectedDept || undefined,
-        q: searchParam || undefined,
-        page,
-        limit
+    setError('');
+    fetchDoctors({ department_id: departmentId || undefined, q: query || undefined, page, limit })
+      .then(data => {
+        if (cancelled) return;
+        if (page > 1 && (page - 1) * limit >= data.total) {
+          setPage(Math.max(1, Math.ceil(data.total / limit)));
+          return;
+        }
+        setDoctors(data.items || []);
+        setTotal(data.total || 0);
+        if (!departmentId && !query) setCatalogTotal(data.total || 0);
+      })
+      .catch(err => {
+        if (cancelled) return;
+        setDoctors([]);
+        setTotal(null);
+        setError(err.detail || 'Không kết nối được máy chủ danh mục.');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
       });
-      setDoctors(data.items || []);
-      setTotal(data.total || 0);
-    } catch (err) {
-      console.error('Lỗi tải danh sách bác sĩ:', err);
-    } finally {
-      setLoading(false);
-    }
-  }
+    return () => {
+      cancelled = true;
+    };
+  }, [departmentId, query, page, limit, retry]);
 
-  function handleSearchSubmit(e) {
-    e.preventDefault();
+  function submitSearch(event) {
+    event.preventDefault();
     setPage(1);
-    loadDoctors(searchQuery);
+    setQuery(searchInput.trim());
   }
 
-  const totalPages = Math.ceil(total / limit) || 1;
+  function resetFilters() {
+    setSearchInput('');
+    setQuery('');
+    setDepartmentId('');
+    setPage(1);
+  }
+
+  const totalPages = total ? Math.max(1, Math.ceil(total / limit)) : 1;
+  const filterActive = Boolean(query || departmentId);
 
   return (
-    <div style={{ maxWidth: '1200px', margin: '32px auto', padding: '0 24px' }}>
-      {/* Tiêu đề & Bộ lọc */}
-      <div style={{
-        display: 'flex', justifyContent: 'space-between',
-        alignItems: 'center', flexWrap: 'wrap', gap: '16px',
-        marginBottom: '28px'
-      }}>
-        <div>
-          <h1 style={{ fontSize: '24px', fontWeight: '800', color: '#0f172a' }}>
-            Đặt khám cùng Bác sĩ Chuyên khoa
-          </h1>
-          <p style={{ fontSize: '14px', color: '#64748b', marginTop: '4px' }}>
-            Tìm kiếm bác sĩ theo khoa và đặt lịch khám nhanh chóng
-          </p>
-        </div>
-
-        {/* Form tìm kiếm & Lọc khoa */}
-        <div style={{ display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-          <select
-            value={selectedDept}
-            onChange={e => { setSelectedDept(e.target.value); setPage(1); }}
-            style={{
-              padding: '10px 14px', borderRadius: '8px',
-              border: '1px solid #cbd5e1', backgroundColor: '#fff',
-              fontSize: '14px', color: '#334155'
-            }}
-          >
-            <option value="">Tất cả các khoa</option>
-            {departments.map(dept => (
-              <option key={dept.id} value={dept.id}>{dept.name}</option>
-            ))}
-          </select>
-
-          <form onSubmit={handleSearchSubmit} style={{ display: 'flex', gap: '8px' }}>
-            <input
-              type="text"
-              placeholder="Tìm theo tên bác sĩ..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              style={{
-                padding: '10px 14px', borderRadius: '8px',
-                border: '1px solid #cbd5e1', fontSize: '14px', width: '220px'
-              }}
-            />
-            <button
-              type="submit"
-              style={{
-                padding: '10px 18px', backgroundColor: '#0284c7',
-                color: '#fff', border: 'none', borderRadius: '8px',
-                fontWeight: '600', fontSize: '14px'
-              }}
-            >
-              Tìm
-            </button>
-          </form>
-        </div>
-      </div>
-
-      {/* Lưới danh sách Bác sĩ */}
-      {loading ? (
-        <div style={{ textAlign: 'center', padding: '60px', color: '#64748b' }}>
-          Đang nạp danh sách bác sĩ...
-        </div>
-      ) : doctors.length === 0 ? (
-        <div style={{
-          textAlign: 'center', padding: '60px', backgroundColor: '#fff',
-          borderRadius: '12px', border: '1px solid #e2e8f0', color: '#64748b'
-        }}>
-          Không tìm thấy bác sĩ phù hợp với tiêu chí lọc.
-        </div>
-      ) : (
-        <div style={{
-          display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))',
-          gap: '24px', marginBottom: '32px'
-        }}>
-          {doctors.map(doctor => (
-            <div
-              key={doctor.id}
-              style={{
-                backgroundColor: '#ffffff', borderRadius: '12px',
-                border: '1px solid #e2e8f0', padding: '20px',
-                boxShadow: '0 1px 3px rgba(0,0,0,0.05)',
-                display: 'flex', flexDirection: 'column', justifyContent: 'space-between'
-              }}
-            >
-              <div>
-                <div style={{
-                  display: 'inline-block', padding: '4px 8px', borderRadius: '4px',
-                  backgroundColor: '#f1f5f9', color: '#475569',
-                  fontSize: '12px', fontWeight: '600', marginBottom: '12px'
-                }}>
-                  {doctor.department?.name || 'Đa khoa'}
-                </div>
-                <h3 style={{ fontSize: '18px', fontWeight: '700', color: '#0f172a', marginBottom: '4px' }}>
-                  {doctor.full_name}
-                </h3>
-                <p style={{ fontSize: '14px', color: '#64748b', marginBottom: '16px' }}>
-                  {doctor.title}
-                </p>
-              </div>
-
-              <div>
-                <div style={{
-                  display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-                  paddingTop: '16px', borderTop: '1px solid #f1f5f9', marginBottom: '16px'
-                }}>
-                  <span style={{ fontSize: '13px', color: '#64748b' }}>Phí khám:</span>
-                  <span style={{ fontSize: '16px', fontWeight: '700', color: '#0284c7' }}>
-                    {doctor.price?.toLocaleString('vi-VN')} đ
-                  </span>
-                </div>
-                <button
-                  onClick={() => onSelectDoctor(doctor)}
-                  style={{
-                    width: '100%', padding: '10px', borderRadius: '6px',
-                    border: 'none', backgroundColor: '#0284c7',
-                    color: '#fff', fontWeight: '600', fontSize: '14px'
-                  }}
-                >
-                  Chọn khung giờ khám
-                </button>
-              </div>
+    <>
+      <section className="intro">
+        <div className="shell intro__inner">
+          <div>
+            <p className="eyebrow">Chăm sóc chủ động</p>
+            <h1 className="intro__title">Tìm bác sĩ phù hợp với bạn</h1>
+            <p className="intro__lede">
+              Chọn chuyên khoa, xem phí khám và đặt lịch theo thời gian của bạn.
+            </p>
+          </div>
+          <dl className="stats">
+            <div>
+              <dt className="stat__label">Chuyên khoa</dt>
+              <dd className="stat__value">{departments.length || '—'}</dd>
             </div>
-          ))}
+            <div>
+              <dt className="stat__label">Bác sĩ</dt>
+              <dd className="stat__value">{catalogTotal ?? '—'}</dd>
+            </div>
+            <div>
+              <dt className="stat__label">Mỗi lượt khám</dt>
+              <dd className="stat__value">30 phút</dd>
+            </div>
+          </dl>
         </div>
-      )}
+      </section>
 
-      {/* Phân trang */}
-      {totalPages > 1 && (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '12px', marginTop: '24px' }}>
-          <button
-            disabled={page <= 1}
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-            style={{
-              padding: '8px 16px', borderRadius: '6px',
-              border: '1px solid #cbd5e1', backgroundColor: '#fff',
-              color: page <= 1 ? '#94a3b8' : '#334155', fontWeight: '500'
-            }}
-          >
-            Trang trước
-          </button>
-          <span style={{ fontSize: '14px', color: '#475569' }}>
-            Trang {page} / {totalPages} (Tổng {total} bác sĩ)
-          </span>
-          <button
-            disabled={page >= totalPages}
-            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-            style={{
-              padding: '8px 16px', borderRadius: '6px',
-              border: '1px solid #cbd5e1', backgroundColor: '#fff',
-              color: page >= totalPages ? '#94a3b8' : '#334155', fontWeight: '500'
-            }}
-          >
-            Trang sau
-          </button>
-        </div>
-      )}
-    </div>
+      <div className="shell">
+        <form className="filters" onSubmit={submitSearch} role="search">
+          <div className="field filters__department">
+            <label className="field__label" htmlFor="filter-department">Chuyên khoa</label>
+            <select
+              id="filter-department"
+              className="select"
+              value={departmentId}
+              onChange={event => {
+                setDepartmentId(event.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">Tất cả chuyên khoa</option>
+              {departments.map(dept => (
+                <option key={dept.id} value={dept.id}>{dept.name}</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="search-row">
+            <div className="field">
+              <label className="field__label" htmlFor="filter-search">Tìm bác sĩ</label>
+              <input
+                id="filter-search"
+                className="input"
+                type="search"
+                value={searchInput}
+                onChange={event => setSearchInput(event.target.value)}
+                placeholder="Nhập tên bác sĩ"
+              />
+            </div>
+            <button className="btn btn--primary" type="submit">Tìm</button>
+            {(filterActive || searchInput) && (
+              <button className="btn btn--quiet" type="button" onClick={resetFilters}>
+                Xoá bộ lọc
+              </button>
+            )}
+          </div>
+        </form>
+
+        <section aria-labelledby="roster-title">
+          <div className="section-head">
+            <h2 id="roster-title">Danh sách bác sĩ</h2>
+            {!loading && total > 0 && <p role="status">Hiển thị {(page - 1) * limit + 1}–{(page - 1) * limit + doctors.length} trong {total} bác sĩ</p>}
+          </div>
+          {departmentError && !error && (
+            <Notice tone="error" title="Không tải được chuyên khoa">
+              Bạn vẫn có thể tìm theo tên. <button className="btn btn--secondary btn--sm" onClick={() => setRetry(count => count + 1)}>Thử lại</button>
+            </Notice>
+          )}
+          {error && (
+            <Notice tone="error" title="Lỗi kết nối">
+              {error} Bộ lọc của bạn vẫn được giữ nguyên. <button className="btn btn--secondary btn--sm" onClick={() => setRetry(count => count + 1)}>Thử lại</button>
+            </Notice>
+          )}
+
+          {loading ? (
+            <SkeletonRows rows={limit} label="Đang tải danh sách bác sĩ" />
+          ) : error ? null : doctors.length === 0 ? (
+            <div className="empty">
+              <h3>{filterActive ? 'Không có bác sĩ phù hợp' : 'Chưa có bác sĩ'}</h3>
+              <p>
+                {filterActive ? 'Thử đổi tên bác sĩ hoặc bỏ bộ lọc để xem toàn bộ danh mục.' : 'Danh mục hiện chưa có dữ liệu.'}
+              </p>
+              {filterActive && (
+                <button className="btn btn--secondary" onClick={resetFilters}>Xoá bộ lọc</button>
+              )}
+            </div>
+          ) : (
+            <>
+              <table className="roster">
+                <caption className="sr-only">Danh sách bác sĩ</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Bác sĩ</th>
+                    <th scope="col">Chuyên khoa</th>
+                    <th scope="col">Phí khám</th>
+                    <th scope="col" className="col-action">Chọn lịch</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {doctors.map(doctor => (
+                    <tr key={doctor.id}>
+                      <td>
+                        <p className="doctor__title">{doctor.title}</p>
+                        <p className="doctor__name">{doctor.full_name}</p>
+                      </td>
+                      <td className="doctor__dept">{doctor.department?.name || 'Đa khoa'}</td>
+                      <td className="doctor__price">
+                        {formatPrice(doctor.price)}
+                        <small>mỗi lượt khám</small>
+                      </td>
+                      <td className="col-action">
+                        <button
+                          className="btn btn--primary btn--sm"
+                          onClick={() => onSelectDoctor(doctor)}
+                          aria-label={`Chọn khung giờ khám với ${doctor.full_name}`}
+                        >
+                          Chọn lịch
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+
+              <nav className="pager" aria-label="Phân trang bác sĩ">
+                <p className="pager__meta">
+                  Trang {page} trong {totalPages}
+                </p>
+                <div className="pager__controls">
+                  <button
+                    className="btn btn--secondary btn--sm"
+                    disabled={page <= 1}
+                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                  >
+                    Trang trước
+                  </button>
+                  <button
+                    className="btn btn--secondary btn--sm"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                  >
+                    Trang sau
+                  </button>
+                </div>
+              </nav>
+            </>
+          )}
+        </section>
+      </div>
+    </>
   );
 }

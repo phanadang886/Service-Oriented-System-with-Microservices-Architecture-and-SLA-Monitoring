@@ -1,144 +1,146 @@
 import React, { useState } from 'react';
 import { loginUser, registerUser } from '../api';
+import Dialog from './Dialog';
+import { Notice } from './shared';
 
 export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
-  const [isRegister, setIsRegister] = useState(false);
+  const [mode, setMode] = useState('login');
+  const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [fullName, setFullName] = useState('');
   const [role, setRole] = useState('PATIENT');
-  const [errorMsg, setErrorMsg] = useState('');
+  const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
-  if (!isOpen) return null;
-
-  async function handleSubmit(e) {
-    e.preventDefault();
-    setErrorMsg('');
+  async function submit(event) {
+    event.preventDefault();
+    if (loading) return;
+    setError(null);
     setLoading(true);
-
     try {
-      if (isRegister) {
-        await registerUser(email, password, fullName, role);
-        // Đăng ký xong tự động đăng nhập
-        await loginUser(email, password);
-      } else {
-        await loginUser(email, password);
+      if (mode === 'register') {
+        await registerUser(email.trim(), password, fullName.trim(), role);
       }
+      await loginUser(email.trim(), password);
       onLoginSuccess();
       onClose();
+      setPassword('');
     } catch (err) {
-      if (err.code === 'INVALID_CREDENTIALS') {
-        setErrorMsg('Email hoặc mật khẩu không chính xác');
-      } else if (err.code === 'EMAIL_EXISTS') {
-        setErrorMsg('Email này đã được sử dụng bởi tài khoản khác');
-      } else {
-        setErrorMsg(err.detail || 'Có lỗi xảy ra, vui lòng thử lại');
-      }
+      const map = {
+        INVALID_CREDENTIALS: { title: 'Sai thông tin đăng nhập', message: 'Email hoặc mật khẩu không đúng.' },
+        EMAIL_EXISTS: { title: 'Email đã được dùng', message: 'Chuyển sang Đăng nhập nếu bạn đã có tài khoản.' },
+        VALIDATION_ERROR: { title: 'Dữ liệu chưa hợp lệ', message: err.detail },
+      };
+      setError(map[err.code] || { title: 'Không đăng nhập được', message: err.detail || 'Kiểm tra kết nối và thử lại.' });
     } finally {
       setLoading(false);
     }
   }
 
+  function switchMode(next) {
+    setMode(next);
+    setError(null);
+  }
+
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)',
-      display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000
-    }}>
-      <div style={{
-        backgroundColor: '#ffffff', borderRadius: '12px',
-        padding: '32px', width: '420px', maxWidth: '90%',
-        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)'
-      }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '24px' }}>
-          <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>
-            {isRegister ? 'Đăng ký tài khoản' : 'Đăng nhập'}
-          </h2>
-          <button onClick={onClose} style={{ border: 'none', background: 'transparent', fontSize: '20px', color: '#94a3b8' }}>✕</button>
+    <Dialog
+      open={isOpen}
+      variant="auth"
+      title="Tài khoản"
+      subtitle="Đăng nhập hoặc tạo tài khoản để quản lý lịch khám."
+      onClose={onClose}
+      busy={loading}
+    >
+      <div className="dialog__body">
+        <div className="tabs-inline" role="group" aria-label="Chọn chế độ">
+          <button
+            type="button"
+            disabled={loading}
+            aria-pressed={mode === 'login'}
+            onClick={() => switchMode('login')}
+          >
+            Đăng nhập
+          </button>
+          <button
+            type="button"
+            disabled={loading}
+            aria-pressed={mode === 'register'}
+            onClick={() => switchMode('register')}
+          >
+            Đăng ký
+          </button>
         </div>
 
-        {errorMsg && (
-          <div style={{
-            backgroundColor: '#fee2e2', border: '1px solid #f87171',
-            color: '#b91c1c', padding: '10px 14px', borderRadius: '6px',
-            fontSize: '14px', marginBottom: '16px'
-          }}>
-            {errorMsg}
-          </div>
-        )}
+        {error && <Notice tone="error" title={error.title}>{error.message}</Notice>}
 
-        <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          {isRegister && (
-            <div>
-              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', marginBottom: '6px', color: '#334155' }}>
-                Họ và tên
-              </label>
+        <h3 className="auth-heading">{mode === 'login' ? 'Đăng nhập' : 'Đăng ký tài khoản'}</h3>
+        <form className="auth-form" onSubmit={submit}>
+          {mode === 'register' && (
+            <div className="field">
+              <label className="field__label" htmlFor="auth-name">Họ và tên <span className="req">*</span></label>
               <input
-                type="text" required value={fullName} onChange={e => setFullName(e.target.value)}
-                placeholder="Nguyễn Văn A"
-                style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                id="auth-name"
+                className="input"
+                autoComplete="name"
+                required
+                minLength={2}
+                value={fullName}
+                onChange={event => setFullName(event.target.value)}
+                placeholder="Nguyễn Văn An"
               />
             </div>
           )}
 
-          <div>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', marginBottom: '6px', color: '#334155' }}>
-              Email
-            </label>
+          <div className="field">
+            <label className="field__label" htmlFor="auth-email">Email <span className="req">*</span></label>
             <input
-              type="email" required value={email} onChange={e => setEmail(e.target.value)}
+              id="auth-email"
+              className="input"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={event => setEmail(event.target.value)}
               placeholder="ten@example.com"
-              style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
             />
           </div>
 
-          <div>
-            <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', marginBottom: '6px', color: '#334155' }}>
-              Mật khẩu
-            </label>
+          <div className="field">
+            <label className="field__label" htmlFor="auth-password">Mật khẩu <span className="req">*</span></label>
             <input
-              type="password" required value={password} onChange={e => setPassword(e.target.value)}
-              placeholder="Tối thiểu 6 ký tự" minLength={6}
-              style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+              id="auth-password"
+              className="input"
+              type="password"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              required
+              minLength={6}
+              value={password}
+              onChange={event => setPassword(event.target.value)}
             />
+            {mode === 'register' && <p className="field__hint">Tối thiểu 6 ký tự.</p>}
           </div>
 
-          {isRegister && (
-            <div>
-              <label style={{ display: 'block', fontSize: '14px', fontWeight: '500', marginBottom: '6px', color: '#334155' }}>
-                Vai trò
-              </label>
+          {mode === 'register' && (
+            <div className="field">
+              <label className="field__label" htmlFor="auth-role">Vai trò <span className="req">*</span></label>
               <select
-                value={role} onChange={e => setRole(e.target.value)}
-                style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                id="auth-role"
+                className="select"
+                value={role}
+                onChange={event => setRole(event.target.value)}
               >
-                <option value="PATIENT">Bệnh nhân (PATIENT)</option>
-                <option value="DOCTOR">Bác sĩ (DOCTOR)</option>
+                <option value="PATIENT">Bệnh nhân</option>
+                <option value="DOCTOR">Bác sĩ</option>
               </select>
             </div>
           )}
 
-          <button
-            type="submit" disabled={loading}
-            style={{
-              padding: '12px', backgroundColor: '#0284c7', color: '#fff',
-              border: 'none', borderRadius: '6px', fontWeight: '600',
-              marginTop: '8px', opacity: loading ? 0.7 : 1
-            }}
-          >
-            {loading ? 'Đang xử lý...' : (isRegister ? 'Đăng ký ngay' : 'Đăng nhập')}
+          <button className="btn btn--primary btn--block" type="submit" disabled={loading}>
+            {loading && <span className="spinner" aria-hidden="true" />}
+            {loading ? 'Đang xử lý…' : mode === 'login' ? 'Đăng nhập' : 'Tạo tài khoản'}
           </button>
         </form>
-
-        <div style={{ marginTop: '20px', textAlign: 'center', fontSize: '14px', color: '#64748b' }}>
-          {isRegister ? (
-            <span>Đã có tài khoản? <button onClick={() => { setIsRegister(false); setErrorMsg(''); }} style={{ border: 'none', background: 'transparent', color: '#0284c7', fontWeight: '600' }}>Đăng nhập</button></span>
-          ) : (
-            <span>Chưa có tài khoản? <button onClick={() => { setIsRegister(true); setErrorMsg(''); }} style={{ border: 'none', background: 'transparent', color: '#0284c7', fontWeight: '600' }}>Đăng ký ngay</button></span>
-          )}
-        </div>
       </div>
-    </div>
+    </Dialog>
   );
 }

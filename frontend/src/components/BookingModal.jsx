@@ -1,232 +1,208 @@
-import React, { useState, useEffect } from 'react';
-import { fetchDoctorSlots, bookAppointment } from '../api';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { bookAppointment, fetchDoctorSlots } from '../api';
+import Dialog from './Dialog';
+import { Notice, appointmentCode, catalogDatesFor, clinicDateKey, formatPrice, timeLabel } from './shared';
 
-export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth }) {
-  const [selectedDate, setSelectedDate] = useState(() => {
-    const today = new Date();
-    return today.toISOString().split('T')[0];
-  });
+const SLOT_ERRORS = {
+  SLOT_TAKEN: { title: 'Khung giờ vừa có người đặt', message: 'Lịch chưa được tạo. Chọn một khung giờ khác.' },
+  SLOT_EXPIRED: { title: 'Khung giờ đã qua', message: 'Chọn khung giờ còn lại hoặc chọn ngày khác.' },
+  SLOT_UNAVAILABLE: { title: 'Khung giờ không khả dụng', message: 'Bác sĩ không nhận khung giờ này. Chọn một khung giờ khác.' },
+  SLOT_NOT_FOUND: { title: 'Khung giờ không còn trong lịch', message: 'Chọn khung giờ khác sau khi danh sách cập nhật.' },
+};
+
+export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
+  const today = clinicDateKey();
+  const [date, setDate] = useState(today);
   const [slots, setSlots] = useState([]);
-  const [selectedSlot, setSelectedSlot] = useState(null);
+  const [selected, setSelected] = useState(null);
+  const [lockedSlots, setLockedSlots] = useState({});
   const [note, setNote] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [bookingLoading, setBookingLoading] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [successMsg, setSuccessMsg] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [error, setError] = useState(null);
+  const [success, setSuccess] = useState(null);
+  const handoff = useRef(false);
+  const action = useRef(null);
+
+  useLayoutEffect(() => {
+    if (isOpen && handoff.current) {
+      handoff.current = false;
+      action.current?.focus();
+    }
+  }, [isOpen]);
 
   useEffect(() => {
-    if (isOpen && doctor) {
-      loadSlots();
-      setSelectedSlot(null);
-      setErrorMsg('');
-      setSuccessMsg('');
-    }
-  }, [isOpen, doctor, selectedDate]);
+    if (!date) return;
+    let current = true;
+    Promise.all(catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate)))
+      .then(results => {
+        if (!current) return;
+        setSlots(results.flatMap(data => data.items || []).filter(slot => clinicDateKey(slot.start_time) === date));
+      })
+      .catch(() => { if (current) setLoadError('Không tải được khung giờ. Ngày khám bạn chọn vẫn được giữ nguyên.'); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
+  }, [doctor.id, date, retry]);
 
-  async function loadSlots() {
+  function reloadSlots() {
     setLoading(true);
-    setErrorMsg('');
-    try {
-      const data = await fetchDoctorSlots(doctor.id, selectedDate);
-      setSlots(data.items || []);
-    } catch (err) {
-      setErrorMsg('Không thể tải danh sách khung giờ: ' + (err.detail || err.message));
-    } finally {
-      setLoading(false);
-    }
+    setLoadError('');
+    setRetry(count => count + 1);
   }
 
-  async function handleBook() {
+  function changeDate(value) {
+    setDate(value);
+    setSlots([]);
+    setSelected(null);
+    setError(null);
+    setLoadError('');
+    setLoading(Boolean(value));
+  }
+
+  function lockSlot(id, reason) {
+    setLockedSlots(current => ({ ...current, [id]: reason }));
+    setSelected(null);
+  }
+
+  function openAuth() {
+    handoff.current = true;
+    onOpenAuth();
+  }
+
+  async function submit(event) {
+    event.preventDefault();
+    if (!selected || saving || loading || loadError || date < today) return;
+    if (new Date(selected.start_time).getTime() <= Date.now()) {
+      setError(SLOT_ERRORS.SLOT_EXPIRED);
+      lockSlot(selected.id, 'Đã qua');
+      return;
+    }
     if (!user) {
-      onOpenAuth();
+      openAuth();
       return;
     }
-    if (!selectedSlot) {
-      setErrorMsg('Vui lòng chọn một khung giờ khám.');
-      return;
-    }
-
-    setBookingLoading(true);
-    setErrorMsg('');
-    setSuccessMsg('');
-
+    setSaving(true);
+    setError(null);
     try {
-      await bookAppointment(doctor.id, selectedSlot.id, note);
-      setSuccessMsg('Đặt lịch thành công! Hệ thống đã ghi nhận lịch hẹn của bạn.');
-      setSelectedSlot(null);
-      setNote('');
-      // Nạp lại danh sách slot để cập nhật trạng thái
-      loadSlots();
+      const created = await bookAppointment(doctor.id, selected.id, note.trim());
+      lockSlot(selected.id, 'Đã kín');
+      setSuccess({ id: created.id, date: clinicDateKey(created.slot?.start_time || selected.start_time), time: slotLabel(selected) });
     } catch (err) {
-      // Bắt rõ ràng mã lỗi 409 SLOT_TAKEN theo đúng yêu cầu phân công
-      if (err.status === 409 || err.code === 'SLOT_TAKEN') {
-        setErrorMsg('KHUNG GIỜ NÀY VỪA CÓ NGƯỜI ĐẶT TRƯỚC! Vui lòng chọn khung giờ khám khác.');
+      if (Object.hasOwn(SLOT_ERRORS, err.code)) {
+        setError(SLOT_ERRORS[err.code]);
+        const reason = { SLOT_EXPIRED: 'Đã qua', SLOT_TAKEN: 'Đã kín' }[err.code] || 'Không khả dụng';
+        lockSlot(selected.id, reason);
+        reloadSlots();
+      } else if (err.status === 401) {
+        setError({ title: 'Phiên đăng nhập đã hết hạn', message: 'Đăng nhập lại để tiếp tục đặt lịch.' });
+        openAuth();
       } else {
-        setErrorMsg(err.detail || 'Đặt lịch không thành công, vui lòng thử lại.');
+        setError({ title: 'Chưa đặt được lịch', message: 'Kiểm tra kết nối rồi thử lại.' });
       }
     } finally {
-      setBookingLoading(false);
+      setSaving(false);
     }
   }
 
-  if (!isOpen || !doctor) return null;
+  const price = formatPrice(doctor.price);
+  const summary = selected ? `${displayDate(date)} · ${slotLabel(selected)}` : 'Chưa chọn khung giờ';
+  const doctorName = [doctor.title, doctor.full_name].filter(Boolean).join(' ');
 
   return (
-    <div style={{
-      position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-      backgroundColor: 'rgba(15, 23, 42, 0.6)', backdropFilter: 'blur(4px)',
-      display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000
-    }}>
-      <div style={{
-        backgroundColor: '#ffffff', borderRadius: '12px',
-        padding: '28px', width: '560px', maxWidth: '95%',
-        maxHeight: '90vh', overflowY: 'auto',
-        boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.1)'
-      }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '20px' }}>
-          <div>
-            <h2 style={{ fontSize: '20px', fontWeight: '700', color: '#0f172a' }}>
-              Đặt lịch khám: {doctor.full_name}
-            </h2>
-            <p style={{ fontSize: '14px', color: '#64748b', marginTop: '4px' }}>
-              {doctor.title} • {doctor.department?.name} • Giá khám: <strong>{doctor.price?.toLocaleString('vi-VN')} đ</strong>
-            </p>
-          </div>
-          <button onClick={onClose} style={{ border: 'none', background: 'transparent', fontSize: '22px', color: '#94a3b8' }}>✕</button>
+    <Dialog open={isOpen} variant="booking" title="Đặt lịch khám" onClose={onClose} busy={saving}
+      subtitle={success ? 'Lịch hẹn đã được xác nhận.' : 'Chọn ngày và khung giờ thuận tiện.'}>
+      <div className="booking-doctor">
+        <div>
+          <strong>{doctorName}</strong>
+          <p>{doctor.department?.name || 'Đa khoa'} · 30 phút / lượt khám</p>
         </div>
-
-        {errorMsg && (
-          <div style={{
-            backgroundColor: '#fee2e2', border: '1px solid #ef4444',
-            color: '#b91c1c', padding: '12px 16px', borderRadius: '8px',
-            fontSize: '14px', marginBottom: '16px', fontWeight: '500'
-          }}>
-            ⚠️ {errorMsg}
-          </div>
-        )}
-
-        {successMsg && (
-          <div style={{
-            backgroundColor: '#dcfce7', border: '1px solid #22c55e',
-            color: '#15803d', padding: '12px 16px', borderRadius: '8px',
-            fontSize: '14px', marginBottom: '16px', fontWeight: '500'
-          }}>
-            ✓ {successMsg}
-          </div>
-        )}
-
-        {/* Chọn ngày */}
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', marginBottom: '8px', color: '#334155' }}>
-            1. Chọn ngày khám
-          </label>
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={e => setSelectedDate(e.target.value)}
-            style={{
-              padding: '10px 14px', borderRadius: '6px',
-              border: '1px solid #cbd5e1', fontSize: '14px', width: '220px'
-            }}
-          />
-        </div>
-
-        {/* Danh sách khung giờ */}
-        <div style={{ marginBottom: '20px' }}>
-          <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', marginBottom: '8px', color: '#334155' }}>
-            2. Chọn khung giờ khám (is_available chỉ mang tính gợi ý)
-          </label>
-
-          {loading ? (
-            <p style={{ fontSize: '14px', color: '#64748b' }}>Đang nạp khung giờ...</p>
-          ) : slots.length === 0 ? (
-            <div style={{
-              backgroundColor: '#f1f5f9', padding: '20px', borderRadius: '8px',
-              textAlign: 'center', color: '#64748b', fontSize: '14px'
-            }}>
-              Chưa có khung giờ khám nào được tạo cho ngày này.
-            </div>
-          ) : (
-            <div style={{
-              display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(110px, 1fr))',
-              gap: '10px', maxHeight: '180px', overflowY: 'auto', padding: '4px'
-            }}>
-              {slots.map(slot => {
-                const startTime = new Date(slot.start_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-                const endTime = new Date(slot.end_time).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
-                const isSelected = selectedSlot?.id === slot.id;
-                const isAvailable = slot.is_available !== false;
-
-                return (
-                  <button
-                    key={slot.id}
-                    disabled={!isAvailable}
-                    onClick={() => setSelectedSlot(slot)}
-                    style={{
-                      padding: '10px 8px', borderRadius: '6px',
-                      border: isSelected ? '2px solid #0284c7' : '1px solid #cbd5e1',
-                      backgroundColor: !isAvailable ? '#f1f5f9' : (isSelected ? '#e0f2fe' : '#ffffff'),
-                      color: !isAvailable ? '#94a3b8' : (isSelected ? '#0369a1' : '#1e293b'),
-                      fontWeight: isSelected ? '700' : '500',
-                      fontSize: '13px',
-                      cursor: isAvailable ? 'pointer' : 'not-allowed',
-                      textAlign: 'center'
-                    }}
-                  >
-                    <div>{startTime} - {endTime}</div>
-                    <div style={{ fontSize: '11px', marginTop: '2px', color: !isAvailable ? '#ef4444' : '#10b981' }}>
-                      {isAvailable ? 'Còn trống' : 'Đã kín'}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Ghi chú */}
-        <div style={{ marginBottom: '24px' }}>
-          <label style={{ display: 'block', fontSize: '14px', fontWeight: '600', marginBottom: '8px', color: '#334155' }}>
-            3. Triệu chứng hoặc ghi chú (tùy chọn)
-          </label>
-          <textarea
-            rows="2"
-            value={note}
-            onChange={e => setNote(e.target.value)}
-            placeholder="Mô tả sơ qua triệu chứng hoặc lý do khám..."
-            style={{
-              width: '100%', padding: '10px 12px', borderRadius: '6px',
-              border: '1px solid #cbd5e1', fontSize: '14px', resize: 'vertical'
-            }}
-          />
-        </div>
-
-        {/* Nút đặt lịch */}
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
-          <button
-            onClick={onClose}
-            style={{
-              padding: '10px 20px', borderRadius: '6px',
-              border: '1px solid #cbd5e1', backgroundColor: '#fff',
-              color: '#475569', fontWeight: '500'
-            }}
-          >
-            Đóng
-          </button>
-          <button
-            onClick={handleBook}
-            disabled={bookingLoading || !selectedSlot}
-            style={{
-              padding: '10px 24px', borderRadius: '6px',
-              border: 'none', backgroundColor: '#0284c7',
-              color: '#fff', fontWeight: '600',
-              opacity: (bookingLoading || !selectedSlot) ? 0.6 : 1
-            }}
-          >
-            {bookingLoading ? 'Đang đặt lịch...' : 'Xác nhận Đặt lịch'}
-          </button>
-        </div>
+        <strong>{price}</strong>
       </div>
-    </div>
+      {success ? (
+        <div className="dialog__body">
+          <Notice tone="ok" title={`Đặt lịch thành công · Mã ${appointmentCode(success.id)}`}>
+            {displayDate(success.date)} · {success.time}. Xem lại thông tin trong mục “Lịch của tôi”.
+          </Notice>
+          <div className="dialog__actions">
+            <button className="btn btn--primary" type="button" onClick={onViewAppointments}>Xem lịch của tôi</button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={submit}>
+          <div className="dialog__body booking-form">
+            {error && <Notice tone="error" title={error.title}>{error.message}</Notice>}
+            <div className="field">
+              <label className="field__label" htmlFor="booking-date">Ngày khám <span className="req">*</span></label>
+              <input id="booking-date" className="input" type="date" value={date} min={today} required
+                disabled={saving} onChange={event => changeDate(event.target.value)} />
+              <p className="field__hint">Giờ Việt Nam (UTC+7)</p>
+            </div>
+            <div className="field">
+              <p className="field__label" id="slot-label">Khung giờ <span className="req">*</span></p>
+              {loadError ? (
+                <Notice tone="error" title="Không tải được lịch khám">
+                  {loadError} <button className="btn btn--secondary btn--sm" type="button" onClick={reloadSlots}>Thử lại</button>
+                </Notice>
+              ) : loading ? (
+                <div className="slots" role="status" aria-label="Đang tải khung giờ">
+                  {Array.from({ length: 8 }, (_, i) => <div key={i} className="slot slot--skeleton" />)}
+                </div>
+              ) : !date || !slots.length ? (
+                <p className="field__hint">{date ? 'Bác sĩ chưa mở khung giờ cho ngày này.' : 'Chọn ngày khám để xem khung giờ.'}</p>
+              ) : (
+                <div className="slots" role="group" aria-labelledby="slot-label">
+                  {slots.map(slot => {
+                    const locked = new Date(slot.start_time).getTime() <= Date.now() ? 'Đã qua'
+                      : lockedSlots[slot.id] || (slot.is_available === false ? 'Đã kín' : '');
+                    const active = selected?.id === slot.id;
+                    return (
+                      <button type="button" key={slot.id} className="slot" disabled={Boolean(locked) || saving}
+                        aria-pressed={active} onClick={() => { setSelected(slot); setError(null); }}>
+                        <span className="slot__time">{slotLabel(slot)}</span>
+                        <span className="slot__state">{locked ? `${locked} · Khoá` : active ? 'Đang chọn' : 'Còn trống'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {!loadError && !loading && slots.some(slot => lockedSlots[slot.id] === 'Đã kín') && (
+                <button className="btn btn--secondary btn--sm slot-recheck" type="button" disabled={saving} onClick={() => {
+                  setLockedSlots(current => Object.fromEntries(Object.entries(current).filter(([, reason]) => reason !== 'Đã kín')));
+                  setSelected(null);
+                  setError(null);
+                  reloadSlots();
+                }}>Kiểm tra lại khung giờ</button>
+              )}
+            </div>
+            <div className="field">
+              <label className="field__label" htmlFor="booking-note">Ghi chú cho bác sĩ (không bắt buộc)</label>
+              <textarea id="booking-note" className="textarea" rows="3" maxLength={1000} value={note}
+                disabled={saving} onChange={event => setNote(event.target.value)} placeholder="Ví dụ: hay hồi hộp khi vận động." />
+              <p className="field__hint">Mô tả ngắn lý do khám. Không nhập thông tin thanh toán.</p>
+            </div>
+          </div>
+          <div className="dialog__actions booking-footer">
+            <div><strong>{summary}</strong><p>Phí khám: {price}</p></div>
+            {user ? (
+              <button ref={action} className="btn btn--primary" type="submit" disabled={saving || loading || !selected || Boolean(loadError)}>
+                {saving ? 'Đang giữ chỗ…' : 'Xác nhận đặt lịch'}
+              </button>
+            ) : (
+              <button ref={action} className="btn btn--primary" type="button" onClick={openAuth}>Đăng nhập để đặt</button>
+            )}
+          </div>
+        </form>
+      )}
+    </Dialog>
   );
+}
+
+function displayDate(date) {
+  return date.split('-').reverse().join('/');
+}
+
+function slotLabel(slot) {
+  return `${timeLabel(slot.start_time)}–${timeLabel(slot.end_time)}`;
 }

@@ -396,6 +396,8 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 
 **Framework:** React + Vite. Không dùng Next.js — nó có phần render phía máy chủ và định tuyến phức tạp, nặng hơn thứ cần.
 
+**Thiết kế MedBooking:** [Quy ước giao diện](docs/giao-dien-medbooking.md) áp dụng cho các màn hiện tại và tính năng bổ sung.
+
 **Nếu kẹt thời gian, cắt theo thứ tư:** xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt bị khó.
 
 Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự sinh trang tài liệu đầy đủ từ code.
