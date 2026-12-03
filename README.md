@@ -573,15 +573,24 @@ Khi thấy tất cả các service hiển thị trạng thái `Up` và `(healthy
 Danh mục khoa và bác sĩ lấy từ nguồn công khai (xem `data/SOURCES.md`).
 Giá khám, khung giờ và tài khoản thử là dữ liệu **mô phỏng**.
 
+Chạy từ thư mục gốc sau khi PostgreSQL khởi động và migration của Auth, Catalog, Booking đã chạy.
+Cài `pip install -r requirements-dev.txt` vào môi trường Python dùng để chạy script.
+Nếu seed báo `ConnectionTimeout` ở `localhost:5432`, kiểm tra `docker compose ps postgres` và cổng công bố trước khi chạy lại. Xem [nhật ký kiểm thử](docs/ket-qua-kiem-thu.md#lỗi-gặp-khi-chạy-seed) để đối chiếu nguyên nhân và cách tái hiện.
+
+**Chỉ dùng `--reset` trên DB thử nghiệm.** Cờ này xoá dữ liệu trong `users`, `departments`, `doctors`, `time_slots`, `appointments` và `booking_outbox` nếu bảng tồn tại. Cờ này không xoá sự kiện đã được đưa vào Redis Streams.
+
 ```bash
-# Lần đầu hoặc nạp thêm (bỏ qua bản ghi đã có)
+# Lần đầu hoặc nạp bổ sung; mô tả khoa được đồng bộ từ CSV
 python scripts/seed.py
 
 # Xoá dữ liệu cũ rồi nạp lại — dùng trước mỗi lần chạy Locust
 python scripts/seed.py --reset
+
+# Kiểm chứng dòng 9: chạy thêm lượt thứ hai, không reset
+python scripts/seed.py --check-idempotent
 ```
 
-Kết quả mong đợi:
+Kết quả mong đợi trên DB trống hoặc sau `--reset`:
 
 | Bảng | Số dòng |
 |---|---|
@@ -592,7 +601,13 @@ Kết quả mong đợi:
 | `appointments` | 20 |
 
 Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
-Chạy lại không `--reset` **không nhân bản dữ liệu**.
+Lần nạp đầu và `--reset` tạo khung giờ cho 5 ngày làm việc kế tiếp.
+Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
+`--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
+Khi số dòng không đổi, script in `DAT: luot 2 khong doi so ban ghi.`
+Nếu số dòng thay đổi, script in bảng bị ảnh hưởng và trả mã lỗi `1`.
+
+Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script báo DB nào đã lưu thành công. Kiểm tra lại dữ liệu trước khi chạy tiếp.
 
 ---
 
