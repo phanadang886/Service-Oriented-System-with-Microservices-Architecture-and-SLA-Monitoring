@@ -19,6 +19,13 @@ async def test_create_requires_authentication():
 
 
 @pytest.mark.asyncio
+async def test_cancel_requires_authentication():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.patch(f"/api/booking/appointments/{uuid4()}/cancel")
+    assert response.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_my_appointments_requires_authentication_and_reuses_request_id():
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get(

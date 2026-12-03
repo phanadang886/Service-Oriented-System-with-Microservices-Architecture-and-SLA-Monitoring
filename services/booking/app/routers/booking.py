@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -28,6 +28,10 @@ class AppointmentCreate(BaseModel):
     doctor_id: UUID
     slot_id: UUID
     note: str | None = Field(default=None, max_length=1000)
+
+
+class AppointmentCancel(BaseModel):
+    reason: str | None = Field(default=None, max_length=1000)
 
 
 def public_appointment(row) -> dict:
@@ -105,4 +109,32 @@ async def appointment_detail(appointment_id: UUID, user: User, db: DB):
     row = (await db.execute(select(appointments).where(*owned_appointment(appointment_id, user)))).mappings().one_or_none()
     if row is None:
         raise not_found()
+    return public_appointment(row)
+
+
+@router.patch("/appointments/{appointment_id}/cancel")
+async def cancel_appointment(appointment_id: UUID, request: Request, user: User, db: DB, body: AppointmentCancel | None = None):
+    criteria = owned_appointment(appointment_id, user)
+    async with db.begin():
+        existing = (await db.execute(select(appointments).where(*criteria))).mappings().one_or_none()
+    if existing is None:
+        raise not_found()
+    if existing["status"] == "CANCELLED":
+        raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+    snapshot = existing["snapshot"]
+    if snapshot is None:
+        # Seeded and pre-migration records did not store contact or slot details.
+        snapshot = dict.fromkeys(("start_time", "doctor_name", "department_name", "price", "doctor_user_id", "patient_name"))
+        snapshot["patient_email"] = user.email
+
+    async with db.begin():
+        row = (await db.execute(update(appointments).where(
+            *criteria, appointments.c.status != "CANCELLED",
+        ).values(status="CANCELLED", snapshot=snapshot, cancel_reason=body.reason if body else None)
+            .returning(appointments))).mappings().one_or_none()
+        if row is None:
+            # Concurrent cancellations cannot both win the conditional update.
+            if await db.scalar(select(appointments.c.id).where(*criteria)) is None:
+                raise not_found()
+            raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
     return public_appointment(row)
