@@ -87,15 +87,15 @@ Mỗi service một database riêng, không service nào truy cập database c�
 - Truy vấn nặng ở service này không khóa bảng của service kia
 - Mỗi service tự tối ưu schema của mình
 
-**Hệ quả bắt buộc phải xử lý:** dữ liệu cần chuyển giữa các service thì phải qua hàng đợi, không truy cập chéo database.
+**Hệ quả:** service trao đổi dữ liệu qua HTTP hoặc hàng đợi, không truy cập chéo database.
 
 | Dữ liệu cần chuyển | Cách chuyển |
 |---|---|
+| Booking kiểm tra bác sĩ và khung giờ | HTTP nội bộ tới Catalog; đường dẫn `/internal/booking/` không được Nginx công bố |
+| Booking lấy thông tin người đặt | HTTP tới Auth `/api/auth/me`, dùng token của người đặt |
 | Booking → Notification | Đẩy event vào Redis |
 
-**Điểm cần nói rõ:** Catalog và Booking không gọi nhau trực tiếp. Khi đặt lịch, client gửi kèm `doctor_id` và `slot_id`; Booking tin rằng client đã lấy danh sách từ Catalog, và **ràng buộc khóa ngoại ở tầng database là thứ bảo vệ thật**.
-
-**Cách này có đánh đổi:** Booking không tự kiểm tra được slot có hợp lệ không. Nếu GV hỏi sâu, trả lời thẳng đây là đánh đổi giữa tính nhất quán tức thời và độ độc lập của service — hai thứ không thể có cùng lúc trong kiến trúc vi dịch vụ.
+Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog không quyết định slot đã được đặt hay chưa: index `uniq_active_slot` trong `booking_db` bảo vệ điều đó. Booking lưu thông tin tại thời điểm đặt để xem lịch và phát event hủy. Lời gọi đồng bộ tăng độ trễ và tạo phụ thuộc lúc đặt mới; nếu Auth hoặc Catalog lỗi, Booking có thể trả `503`.
 
 ---
 
@@ -106,7 +106,7 @@ Mỗi service một database riêng, không service nào truy cập database c�
 Nếu Booking tự gửi thông báo trong request, thì khi Notification chậm 3 giây, người dùng đặt lịch phải chờ 3 giây mới thấy "thành công" — trong khi việc đặt lịch đã xong từ trước.
 
 Có hàng đợi thì:
-- Booking đẩy event xong đi tiếp, trả về cho người dùng ngay
+- Booking lưu lịch và event chờ gửi trong cùng giao dịch PostgreSQL, rồi trả kết quả
 - Notification lấy event ra xử lý sau
 - Notification chết thì việc đặt lịch vẫn chạy bình thường
 
@@ -121,14 +121,17 @@ Có hàng đợi thì:
 
 **Lý do chính: Pub/Sub mất message nếu Notification đang tắt.** Khi Notification khởi động lại, những lịch hẹn xảy ra lúc đó sẽ biến mất — không có thông báo, và không ai biết là đã mất.
 
-Streams giữ message cho tới khi consumer xác nhận đã xử lý.
+Redis Streams lưu bản tin để consumer có thể đọc lại. `XACK` xác nhận xử lý trong consumer group, không xóa bản tin khỏi stream.
 
 ### 4.3 Nguyên tắc xử lý
 
 ```
-Booking: tạo appointment thành công → đẩy event vào stream → trả về người dùng
+Booking: ghi appointment và booking_outbox → commit → trả về người dùng
+Relay của Booking: đọc outbox → XADD vào stream → xóa dòng outbox
 Notification: đọc event → gửi thông báo → XỬ LÝ THÀNH CÔNG thì mới xác nhận (ack)
 ```
+
+Nếu Redis tạm dừng, event vẫn nằm trong outbox và được thử lại. Nếu `XADD` đã thành công nhưng giao dịch xóa outbox không commit, relay có thể gửi lại cùng `event_id`. Consumer phải xử lý idempotent. Redis là nơi giữ event sau khi relay hoàn tất; độ bền lúc đó phụ thuộc cấu hình lưu trữ Redis.
 
 **Quy tắc bất di bất dịch: chỉ ack khi xử lý thành công.**
 

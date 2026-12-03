@@ -2,6 +2,7 @@ from typing import AsyncGenerator
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import declarative_base
 from services.catalog.app.config import settings
+from services.common.database import postgres_pool_options
 
 db_url = settings.DATABASE_URL
 if db_url.startswith("postgresql://"):
@@ -13,7 +14,8 @@ engine = create_async_engine(
     db_url,
     echo=False,
     future=True,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    **postgres_pool_options(db_url, "catalog"),
 )
 
 AsyncSessionLocal = async_sessionmaker(

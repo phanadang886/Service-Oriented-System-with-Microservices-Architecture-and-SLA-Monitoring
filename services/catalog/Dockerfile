@@ -25,4 +25,4 @@ RUN chmod +x /workspace/service-entrypoint.sh
 EXPOSE 8002
 
 ENTRYPOINT ["/workspace/service-entrypoint.sh"]
-CMD ["uvicorn", "services.catalog.app.main:app", "--host", "0.0.0.0", "--port", "8002"]
+CMD ["uvicorn", "services.catalog.app.main:app", "--host", "0.0.0.0", "--port", "8002", "--timeout-graceful-shutdown", "20"]

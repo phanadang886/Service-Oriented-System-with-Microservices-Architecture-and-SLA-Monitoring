@@ -17,6 +17,7 @@ RUN pip install --no-cache-dir -r requirements-dev.txt
 COPY services/booking/requirements.txt /workspace/requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
+COPY services/common /workspace/services/common
 COPY services/booking /workspace/services/booking
 COPY infra/docker/service-entrypoint.sh /workspace/service-entrypoint.sh
 RUN chmod +x /workspace/service-entrypoint.sh
@@ -24,4 +25,4 @@ RUN chmod +x /workspace/service-entrypoint.sh
 EXPOSE 8003
 
 ENTRYPOINT ["/workspace/service-entrypoint.sh"]
-CMD ["uvicorn", "services.booking.app.main:app", "--host", "0.0.0.0", "--port", "8003"]
+CMD ["uvicorn", "services.booking.app.main:app", "--host", "0.0.0.0", "--port", "8003", "--timeout-graceful-shutdown", "20"]

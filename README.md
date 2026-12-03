@@ -396,6 +396,8 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 
 **Framework:** React + Vite. Không dùng Next.js — nó có phần render phía máy chủ và định tuyến phức tạp, nặng hơn thứ cần.
 
+**Thiết kế MedBooking:** [Quy ước giao diện](docs/giao-dien-medbooking.md) áp dụng cho các màn hiện tại và tính năng bổ sung.
+
 **Nếu kẹt thời gian, cắt theo thứ tư:** xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt bị khó.
 
 Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự sinh trang tài liệu đầy đủ từ code.
@@ -519,6 +521,8 @@ Dự án thuộc hướng **Backend / Platform**. Nếu muốn hướng Data Eng
 | `docs/api-spec.md` | Đặc tả endpoint từng service — đọc trước khi code |
 | `docs/architecture.md` | Sơ đồ kiến trúc chi tiết + quyết định thiết kế |
 | `docs/ghi-chu-quyet-dinh.md` | 11 quyết định kỹ thuật và lý do |
+| [`docs/bao-cao-du-an.md`](docs/bao-cao-du-an.md) | Báo cáo chung: kiến trúc, quyết định kỹ thuật, số liệu thực nghiệm và SLO |
+| [`docs/ket-qua-kiem-thu.md`](docs/ket-qua-kiem-thu.md) | Kết quả chạy thật, cách tái hiện và dữ liệu cần thu để viết báo cáo |
 | `AGENT.md` | Context dự án cho AI hỗ trợ |
 
 ## 16. Hướng dẫn cài đặt và khởi chạy hệ thống (1 câu lệnh)
@@ -568,7 +572,50 @@ Khi thấy tất cả các service hiển thị trạng thái `Up` và `(healthy
 
 ---
 
-### 16.4 Hướng dẫn kiểm tra nhanh luồng Auth & Catalog
+### 16.4 Nạp dữ liệu mẫu (seed)
+
+Danh mục khoa và bác sĩ lấy từ nguồn công khai (xem `data/SOURCES.md`).
+Giá khám, khung giờ và tài khoản thử là dữ liệu **mô phỏng**.
+
+Chạy từ thư mục gốc sau khi PostgreSQL khởi động và migration của Auth, Catalog, Booking đã chạy.
+Cài `pip install -r requirements-dev.txt` vào môi trường Python dùng để chạy script.
+Nếu seed báo `ConnectionTimeout` ở `localhost:5432`, kiểm tra `docker compose ps postgres` và cổng công bố trước khi chạy lại. Xem [nhật ký kiểm thử](docs/ket-qua-kiem-thu.md#lỗi-gặp-khi-chạy-seed) để đối chiếu nguyên nhân và cách tái hiện.
+
+**Chỉ dùng `--reset` trên DB thử nghiệm.** Cờ này xoá dữ liệu trong `users`, `departments`, `doctors`, `time_slots`, `appointments` và `booking_outbox` nếu bảng tồn tại. Cờ này không xoá sự kiện đã được đưa vào Redis Streams.
+
+```bash
+# Lần đầu hoặc nạp bổ sung; mô tả khoa được đồng bộ từ CSV
+python scripts/seed.py
+
+# Xoá dữ liệu cũ rồi nạp lại — dùng trước mỗi lần chạy Locust
+python scripts/seed.py --reset
+
+# Kiểm chứng dòng 9: chạy thêm lượt thứ hai, không reset
+python scripts/seed.py --check-idempotent
+```
+
+Kết quả mong đợi trên DB trống hoặc sau `--reset`:
+
+| Bảng | Số dòng |
+|---|---|
+| `departments` | 8 |
+| `doctors` | 60 |
+| `time_slots` | 3600 (60 bác sĩ × 5 ngày × 12 khung) |
+| `users` | 12 (1 ADMIN, 1 DOCTOR, 10 PATIENT) |
+| `appointments` | 20 |
+
+Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
+Lần nạp đầu và `--reset` tạo khung giờ cho 5 ngày làm việc kế tiếp.
+Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
+`--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
+Khi số dòng không đổi, script in `DAT: luot 2 khong doi so ban ghi.`
+Nếu số dòng thay đổi, script in bảng bị ảnh hưởng và trả mã lỗi `1`.
+
+Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script báo DB nào đã lưu thành công. Kiểm tra lại dữ liệu trước khi chạy tiếp.
+
+---
+
+### 16.5 Hướng dẫn kiểm tra nhanh luồng Auth & Catalog
 
 #### 1. Đăng ký và Đăng nhập (Auth Service)
 * **Đăng ký tài khoản bệnh nhân**:
@@ -595,7 +642,7 @@ Khi thấy tất cả các service hiển thị trạng thái `Up` và `(healthy
 
 ---
 
-### 16.5 Các lỗi thường gặp và cách khắc phục
+### 16.6 Các lỗi thường gặp và cách khắc phục
 
 1. **Lỗi `docker : The term 'docker' is not recognized`**:
    * *Nguyên nhân*: Chưa bật hoặc chưa cài Docker Desktop.
