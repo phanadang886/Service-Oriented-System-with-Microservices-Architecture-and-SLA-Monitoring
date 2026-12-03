@@ -297,6 +297,8 @@ Service này **nhận event qua hàng đợi**, không nhận endpoint tạo d�
 
 Danh sách thông báo đã gửi, để kiểm chứng trong lúc demo và test.
 
+Người dùng chỉ thấy thông báo của chính mình. ADMIN thấy thông báo của mọi người nhận.
+
 Tham số: `page`, `limit`, `event_type`
 
 ```json
@@ -320,7 +322,7 @@ Tham số: `page`, `limit`, `event_type`
 
 `status` nhận: `SENT`, `FAILED`.
 
-### GET `/api/notification/queue-health`
+### GET `/api/notification/queue-health` (chỉ ADMIN)
 
 Trạng thái hàng đợi — dùng cho giám sát.
 
@@ -339,7 +341,7 @@ Trạng thái hàng đợi — dùng cho giám sát.
 
 ### DELETE `/api/notification/logs/{event_id}` (chỉ ADMIN)
 
-Xoá một bản ghi thông báo. Dùng để dọn dữ liệu giữa các lần chạy Locust.
+Trả về `204` và ẩn các thông báo của sự kiện khỏi danh sách. Khóa chống ghi trùng được giữ để Redis giao lại sự kiện cũng không tạo thông báo mới.
 
 ---
 
@@ -379,6 +381,8 @@ Tên stream lấy từ `BOOKING_EVENTS_STREAM` (mặc định `appointment_event
 
 **Payload mang sẵn tên và email** để Notification không phải gọi sang service khác lấy lại. Đây là tranh chấp giữa tính độc lập của service và độ trễ.
 `patient_email` là email người đặt. `doctor_id` là ID danh mục; `doctor_user_id` là ID của tài khoản bác sĩ nếu đã liên kết, hoặc `null` với bác sĩ seed chưa có tài khoản. Event hủy có thêm `cancel_reason` (có thể `null`).
+
+Booking gửi đối tượng trên dưới dạng JSON trong trường `event` của dòng Redis Stream. Khi hồ sơ bác sĩ có tài khoản Auth riêng, đặt UUID tài khoản trong `payload.doctor_user_id` để bác sĩ đăng nhập và xem được thông báo của mình. Trường `doctor_id` vẫn là UUID hồ sơ bác sĩ.
 
 **Quy tắc bắt buộc khi xử lý event:**
 

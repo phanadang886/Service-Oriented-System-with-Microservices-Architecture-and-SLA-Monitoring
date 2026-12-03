@@ -120,6 +120,7 @@ export async function fetchMyAppointments({ page = 1, limit = 100, signal } = {}
 
 export async function cancelAppointment(appointment_id) {
   return await apiRequest(`/booking/appointments/${appointment_id}/cancel`, {
-    method: 'PATCH'
+    method: 'PATCH',
+    body: JSON.stringify({ reason: 'Bệnh nhân yêu cầu hủy' })
   });
 }

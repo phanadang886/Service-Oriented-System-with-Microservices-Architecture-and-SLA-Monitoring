@@ -128,10 +128,13 @@ services:
       dockerfile: services/notification/Dockerfile
     environment:
       NOTIFICATION_SERVICE_PORT: "8004"
-      ALEMBIC_CONFIG: ""
+      ALEMBIC_CONFIG: /workspace/services/notification/alembic.ini
+      ALEMBIC_DB_HOST: postgres
       NOTIFICATION_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${NOTIFICATION_DB_NAME}
       REDIS_URL: ${REDIS_URL}
       BOOKING_EVENTS_STREAM: ${BOOKING_EVENTS_STREAM}
+      JWT_SECRET_KEY: ${JWT_SECRET}
+      JWT_ALGORITHM: ${JWT_ALGORITHM}
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -186,6 +189,24 @@ services:
   # ---------------------------------------------------------
   # Monitoring
   # ---------------------------------------------------------
+  nginx-exporter:
+    image: nginx/nginx-prometheus-exporter:1.3.0
+    command: ["--nginx.scrape-uri=http://api-gateway:8081/stub_status"]
+    depends_on:
+      - api-gateway
+    restart: unless-stopped
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    command: ["--docker_only=true", "--housekeeping_interval=5s", "--enable_metrics=cpu,memory"]
+    privileged: true
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+    restart: unless-stopped
+
   prometheus:
     image: prom/prometheus:v2.53.0
     command:
@@ -213,6 +234,8 @@ services:
       - "${GRAFANA_PORT:-3000}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       prometheus: { condition: service_healthy }
     healthcheck:
