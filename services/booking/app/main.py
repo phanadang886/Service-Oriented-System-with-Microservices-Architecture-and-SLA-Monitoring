@@ -1,4 +1,5 @@
 """Application entry point."""
+import asyncio
 import os
 from contextlib import asynccontextmanager
 
@@ -6,8 +7,13 @@ import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from prometheus_fastapi_instrumentator import Instrumentator
+from redis.asyncio import Redis
+from redis.asyncio.retry import Retry
+from redis.backoff import NoBackoff
 
 from services.booking.app.api.health import router as health_router
+from services.booking.app.database import sessions
+from services.booking.app.events import relay_events
 from services.booking.app.routers.booking import router as booking_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
@@ -20,9 +26,21 @@ SERVICE_PREFIX = os.getenv("SERVICE_PREFIX", "")
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    async with httpx.AsyncClient(timeout=2.0) as client:
+    stop = asyncio.Event()
+    async with httpx.AsyncClient(timeout=2.0) as client, Redis.from_url(
+        os.getenv("REDIS_URL", "redis://redis:6379/0"), socket_connect_timeout=1,
+        socket_timeout=1, retry=Retry(NoBackoff(), 0),
+    ) as redis:
         app.state.http = client
-        yield
+        relay = asyncio.create_task(relay_events(sessions, redis, os.getenv("BOOKING_EVENTS_STREAM", "appointment_events"), stop))
+        try:
+            yield
+        finally:
+            stop.set()
+            try:
+                await asyncio.wait_for(relay, timeout=5)
+            except TimeoutError:
+                pass
 
 
 app = FastAPI(

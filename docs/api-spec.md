@@ -261,7 +261,7 @@ Thứ tự xử lý:
 
 **Không** kiểm tra "khung giờ còn trống không" rồi mới thêm. Hai request song song sẽ cùng thấy còn trống và cùng thêm, một cái bị database từ chối — đó là chuyện bình thường, xử lý bằng `409` là xong.
 
-Sau khi tạo thành công thì **đẩy event vào hàng đợi Redis**, không gửi thông báo ngay trong request này. Nếu không có Notification service thì vẫn đặt lịch thành công.
+Booking lưu lịch và event vào cùng một giao dịch. Tiến trình nền đưa event từ `booking_outbox` vào Redis Streams, kể cả khi Notification chưa chạy. Nếu Redis tạm ngừng, lịch vẫn được ghi và event chờ gửi trong PostgreSQL.
 
 ### GET `/api/booking/appointments/my`
 
@@ -277,7 +277,7 @@ Lỗi `404` nếu không tồn tại hoặc không thuộc về người đang �
 { "reason": "Không thể đến" }
 ```
 
-Chuyển trạng thái sang `CANCELLED`, đẩy event.
+Chỉ người sở hữu lịch mới được hủy. Body và `reason` có thể bỏ trống. Chuyển trạng thái sang `CANCELLED`, ghi event trong cùng giao dịch. Lịch không tồn tại hoặc không thuộc người gọi đều trả `404`.
 
 Lỗi `409` code `ALREADY_CANCELLED` nếu đã hủy rồi.
 
@@ -347,11 +347,14 @@ Xoá một bản ghi thông báo. Dùng để dọn dữ liệu giữa các lầ
 
 **Event nhận từ Redis:**
 
+Tên stream lấy từ `BOOKING_EVENTS_STREAM` (mặc định `appointment_events`). Mỗi entry dùng trường `event` chứa JSON dưới đây. Relay giữ nguyên `event_id` nếu phải gửi lại.
+
 ```json
 {
   "event_id": "uuid",
   "event_type": "appointment.created",
   "occurred_at": "2026-10-11T08:00:00Z",
+  "request_id": "mã X-Request-ID của thao tác",
   "payload": {
     "appointment_id": "uuid",
     "patient_id": "uuid",
@@ -363,7 +366,8 @@ Xoá một bản ghi thông báo. Dùng để dọn dữ liệu giữa các lầ
     "slot_id": "uuid",
     "start_time": "2026-10-12T09:00:00Z",
     "status": "CONFIRMED",
-    "price": 300000
+    "price": 300000,
+    "doctor_user_id": null
   }
 }
 ```
@@ -374,6 +378,7 @@ Xoá một bản ghi thông báo. Dùng để dọn dữ liệu giữa các lầ
 | `appointment.cancelled` | Hủy lịch | Bệnh nhân + bác sĩ |
 
 **Payload mang sẵn tên và email** để Notification không phải gọi sang service khác lấy lại. Đây là tranh chấp giữa tính độc lập của service và độ trễ.
+`patient_email` là email người đặt. `doctor_id` là ID danh mục; `doctor_user_id` là ID của tài khoản bác sĩ nếu đã liên kết, hoặc `null` với bác sĩ seed chưa có tài khoản. Event hủy có thêm `cancel_reason` (có thể `null`).
 
 **Quy tắc bắt buộc khi xử lý event:**
 

@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.booking.app.database import get_db
 from services.booking.app.dependencies import booking_snapshot
+from services.booking.app.events import enqueue
 from services.booking.app.models import appointments
 from services.common.auth import require_role
 from services.common.errors import AppException
@@ -77,6 +78,7 @@ async def create_appointment(body: AppointmentCreate, request: Request, user: Us
             ).returning(appointments))).mappings().one()
             if datetime.fromisoformat(snapshot["start_time"]) <= datetime.now(timezone.utc):
                 raise AppException(409, "Khung giờ đã qua", "SLOT_EXPIRED")
+            await enqueue(db, row, "appointment.created", request.state.request_id)
     except IntegrityError as exc:
         original = exc.orig.__cause__ or exc.orig
         constraint = getattr(original, "constraint_name", None) or getattr(
@@ -137,4 +139,5 @@ async def cancel_appointment(appointment_id: UUID, request: Request, user: User,
             if await db.scalar(select(appointments.c.id).where(*criteria)) is None:
                 raise not_found()
             raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+        await enqueue(db, row, "appointment.cancelled", request.state.request_id)
     return public_appointment(row)
