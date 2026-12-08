@@ -12,7 +12,7 @@ const SLOT_ERRORS = {
 
 export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
   const today = clinicDateKey();
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(null);
   const [slots, setSlots] = useState([]);
   const [selected, setSelected] = useState(null);
   const [lockedSlots, setLockedSlots] = useState({});
@@ -34,16 +34,35 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
   }, [isOpen]);
 
   useEffect(() => {
-    if (!date) return;
-    let current = true;
-    Promise.all(catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate)))
-      .then(results => {
-        if (!current) return;
+    if (date === '') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadSlots() {
+      try {
+        if (date === null) {
+          const upcoming = await fetchDoctorSlots(doctor.id, '', { upcoming: true, signal });
+          if (signal.aborted) return;
+          if (upcoming.items.length) {
+            setDate(clinicDateKey(upcoming.items[0].start_time));
+          } else {
+            setLoading(false);
+          }
+          return;
+        }
+        const results = await Promise.all(
+          catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate, { signal })),
+        );
+        if (signal.aborted) return;
         setSlots(results.flatMap(data => data.items || []).filter(slot => clinicDateKey(slot.start_time) === date));
-      })
-      .catch(() => { if (current) setLoadError('Không tải được khung giờ. Ngày khám bạn chọn vẫn được giữ nguyên.'); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
+        setLoading(false);
+      } catch {
+        if (signal.aborted) return;
+        setLoadError('Không tải được khung giờ. Vui lòng thử lại.');
+        setLoading(false);
+      }
+    }
+    loadSlots();
+    return () => controller.abort();
   }, [doctor.id, date, retry]);
 
   function reloadSlots() {
@@ -59,6 +78,11 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
     setError(null);
     setLoadError('');
     setLoading(Boolean(value));
+  }
+
+  function findNextDate() {
+    changeDate(null);
+    reloadSlots();
   }
 
   function lockSlot(id, reason) {
@@ -135,7 +159,7 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
             {error && <Notice tone="error" title={error.title}>{error.message}</Notice>}
             <div className="field">
               <label className="field__label" htmlFor="booking-date">Ngày khám <span className="req">*</span></label>
-              <input id="booking-date" className="input" type="date" value={date} min={today} required
+              <input id="booking-date" className="input" type="date" value={date ?? ''} min={today} required
                 disabled={saving} onChange={event => changeDate(event.target.value)} />
               <p className="field__hint">Giờ Việt Nam (UTC+7)</p>
             </div>
@@ -150,7 +174,13 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
                   {Array.from({ length: 8 }, (_, i) => <div key={i} className="slot slot--skeleton" />)}
                 </div>
               ) : !date || !slots.length ? (
-                <p className="field__hint">{date ? 'Bác sĩ chưa mở khung giờ cho ngày này.' : 'Chọn ngày khám để xem khung giờ.'}</p>
+                <div>
+                  <p className="field__hint">{date === null ? 'Bác sĩ chưa có khung giờ sắp tới.'
+                    : date ? 'Bác sĩ chưa mở khung giờ cho ngày này.' : 'Chọn ngày khám để xem khung giờ.'}</p>
+                  {date !== null && <button type="button" className="btn btn--secondary btn--sm" onClick={findNextDate}>
+                    Tìm ngày có lịch gần nhất
+                  </button>}
+                </div>
               ) : (
                 <div className="slots" role="group" aria-labelledby="slot-label">
                   {slots.map(slot => {

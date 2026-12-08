@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 
 from services.catalog.app.main import app
 from services.catalog.app.database import Base, get_db
+from services.catalog.app.models import TimeSlot
 from services.auth.app.security import create_access_token
 import services.catalog.app.redis_client as catalog_redis
 
@@ -225,6 +226,20 @@ async def test_time_slots_and_overlap_rejection():
         slots_list = await client.get(f"/api/catalog/doctors/{doc_id}/slots")
         assert slots_list.status_code == 200
         assert slots_list.json()["total"] == 1
+
+        # Use the earliest selectable future slot to initialize the booking dialog.
+        async with TestingSessionLocal() as session:
+            past = datetime.now(timezone.utc) - timedelta(days=1)
+            blocked = start1 - timedelta(hours=1)
+            session.add_all([
+                TimeSlot(doctor_id=doc_id, start_time=past, end_time=past + timedelta(minutes=30), is_available=True),
+                TimeSlot(doctor_id=doc_id, start_time=blocked, end_time=blocked + timedelta(minutes=30), is_available=False),
+            ])
+            await session.commit()
+        upcoming = await client.get(f"/api/catalog/doctors/{doc_id}/slots?upcoming=true&limit=1")
+        assert upcoming.status_code == 200
+        assert upcoming.json()["total"] == 1
+        assert upcoming.json()["items"][0]["id"] == slot1_data["id"]
 
 
 # -------------------------------------------------------------
