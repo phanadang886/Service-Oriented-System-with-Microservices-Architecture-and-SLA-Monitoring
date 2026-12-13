@@ -641,6 +641,7 @@ Kết quả mong đợi trên DB trống hoặc sau `--reset`:
 Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
 Lần nạp đầu và `--reset` tạo khung giờ cho 5 ngày làm việc kế tiếp.
 Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
+Khi khung giờ demo đã qua, dùng `python scripts/seed.py --start-date YYYY-MM-DD` trên DB demo để nạp đợt mới. Chọn ngày trong tương lai. Lệnh bổ sung khung giờ và lịch hẹn mẫu, giữ dữ liệu đã có.
 `--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
 Khi số dòng không đổi, script in `DAT: luot 2 khong doi so ban ghi.`
 Nếu số dòng thay đổi, script in bảng bị ảnh hưởng và trả mã lỗi `1`.
