@@ -40,6 +40,11 @@ class DoctorCreate(BaseModel):
     user_id: str | None = None
 
 
+class DoctorProfile(DoctorOut):
+    department_description: str | None
+    accepts_questions: bool
+
+
 class SlotOut(BaseModel):
     id: str
     doctor_id: str

@@ -431,6 +431,8 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 
 **Thiết kế MedBooking:** [Quy ước giao diện](docs/giao-dien-medbooking.md) áp dụng cho các màn hiện tại và tính năng bổ sung.
 
+Bản web có hồ sơ bác sĩ, bảng giá dịch vụ, hộp thư hỏi đáp riêng, đánh giá lượt khám và thông tin cá nhân. Xem [kế hoạch mở rộng](docs/superpowers/plans/2026-12-14-medbooking-web.md) và [đặc tả API](docs/api-spec.md).
+
 **Nếu kẹt thời gian, cắt theo thứ tư:** xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt bị khó.
 
 Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự sinh trang tài liệu đầy đủ từ code.
@@ -503,6 +505,16 @@ Chi tiết theo tuần: xem `PHAN-CONG.xlsx`.
 Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nếu chưa quen, cần đủ 4 tuần.
 
 ---
+
+### 12.1 Mở rộng bản web sau mốc 4 tuần
+
+| Hạng mục | Tiêu chí nghiệm thu |
+|---|---|
+| Hồ sơ bác sĩ và bảng giá | Mở từ danh sách, tra cứu theo bác sĩ/chuyên khoa, dùng cùng mức phí Catalog và luồng đặt lịch. |
+| Hỏi bác sĩ | Bệnh nhân gửi câu hỏi riêng đến hồ sơ đã liên kết; bác sĩ nhận và trả lời trong hộp thư. |
+| Đánh giá | Bệnh nhân gửi một điểm cho mỗi lịch đủ điều kiện. Hồ sơ chỉ hiển thị điểm tổng hợp. |
+| Thông tin cá nhân | Người đăng nhập xem email, vai trò và sửa họ tên của mình. |
+| Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
 
 ## 13. Rủi ro
 
@@ -677,6 +689,8 @@ Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script bá
 * **Xem khung giờ khám còn trống**: Gọi `GET /api/catalog/doctors/{id}/slots`.
 
 Trên stack thử đã nạp dữ liệu, chạy `python scripts/check_booking.py --gateway http://localhost:18080` để kiểm tra đặt, hủy, đặt lại và bản ghi thông báo. Dùng địa chỉ gateway của stack thử vì lệnh tạo tài khoản và lịch hẹn.
+
+Mục **Hỏi bác sĩ** chỉ nhận câu hỏi cho hồ sơ có `user_id` liên kết với tài khoản `DOCTOR`. Để demo, dùng hồ sơ và tài khoản thử nghiệm, không dùng danh tính bác sĩ thật. Xem [cách chuẩn bị tài khoản trả lời](docs/giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ).
 
 ---
 

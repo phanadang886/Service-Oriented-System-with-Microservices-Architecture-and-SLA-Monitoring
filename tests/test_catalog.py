@@ -1,14 +1,15 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from httpx import AsyncClient, ASGITransport, MockTransport, Response
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.pool import StaticPool
 
 from services.catalog.app.main import app
 from services.catalog.app.database import Base, get_db
-from services.catalog.app.models import TimeSlot
+from services.catalog.app.models import Department, Doctor, TimeSlot
 from services.auth.app.security import create_access_token
 import services.catalog.app.redis_client as catalog_redis
 
@@ -33,6 +34,73 @@ async def override_get_db():
 
 
 app.dependency_overrides[get_db] = override_get_db
+
+
+@pytest.mark.asyncio
+async def test_public_profile_and_private_doctor_questions(monkeypatch):
+    linked_user, unrelated_user, patient_id, other_patient_id = [str(uuid4()) for _ in range(4)]
+
+    def bearer(user_id, role):
+        token, _ = create_access_token(user_id, role, "demo@example.com")
+        return {"Authorization": f"Bearer {token}"}
+
+    async with TestingSessionLocal.begin() as db:
+        dept = Department(name="Khoa Nội", description="Khám nội khoa")
+        db.add(dept)
+        await db.flush()
+        linked = Doctor(department_id=dept.id, user_id=linked_user, full_name="Bác sĩ demo", price=300000)
+        unlinked = Doctor(department_id=dept.id, full_name="Bác sĩ chưa liên kết", price=200000)
+        stale = Doctor(department_id=dept.id, user_id=patient_id, full_name="Hồ sơ liên kết sai", price=200000)
+        db.add_all([linked, unlinked, stale])
+        await db.flush()
+
+    patient = bearer(patient_id, "PATIENT")
+    doctor = bearer(linked_user, "DOCTOR")
+    unrelated = bearer(unrelated_user, "DOCTOR")
+    other_patient = bearer(other_patient_id, "PATIENT")
+    def auth_accounts(request):
+        import json
+        return Response(200, json={"ids": [identifier for identifier in json.loads(request.content)["ids"] if identifier == linked_user]})
+
+    async with (AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+                AsyncClient(transport=MockTransport(auth_accounts)) as auth):
+        monkeypatch.setattr(app.state, "auth_http", auth, raising=False)
+        detail = await client.get(f"/api/catalog/doctors/{linked.id}")
+        assert detail.status_code == 200
+        assert detail.json()["accepts_questions"] is True
+        assert detail.json()["department_description"] == "Khám nội khoa"
+        assert linked_user not in detail.text
+        assert (await client.get(f"/api/catalog/doctors/{uuid4()}")).status_code == 404
+        assert (await client.get(f"/api/catalog/doctors/{stale.id}")).json()["accepts_questions"] is False
+        listing = await client.get("/api/catalog/doctors?accepts_questions=true")
+        assert [row["id"] for row in listing.json()["items"]] == [linked.id]
+
+        path = "/api/catalog/questions"
+        body = {"id": str(uuid4()), "doctor_id": linked.id, "question": "Cần mang giấy tờ gì?"}
+        assert (await client.get(path)).status_code == 401
+        assert (await client.get(path)).headers.get("cache-control") == "no-store"
+        assert (await client.post(path, headers=doctor, json=body)).status_code == 403
+        assert (await client.post(path, headers=patient, json={**body, "doctor_id": unlinked.id})).status_code == 409
+        assert (await client.post(path, headers=patient, json={**body, "doctor_id": stale.id})).status_code == 409
+        assert (await client.post(path, headers=patient, json={**body, "question": "   "})).status_code == 422
+        created = await client.post(path, headers=patient, json=body)
+        assert created.status_code == 201, created.text
+        assert created.headers.get("cache-control") == "no-store"
+        assert (await client.post(path, headers=patient, json=body)).json()["id"] == body["id"]
+        assert (await client.post(path, headers=patient, json={**body, "question": "Nội dung đã thay đổi"})).status_code == 409
+        assert (await client.get(path, headers=unrelated)).json()["items"] == []
+        assert (await client.get(path, headers=other_patient)).json()["items"] == []
+        assert (await client.get(path, headers=doctor)).json()["total"] == 1
+        assert (await client.get(path, headers=doctor, params={"page": 2, "limit": 1})).json()["items"] == []
+        reply = f"{path}/{body['id']}/answer"
+        assert (await client.put(reply, headers=patient, json={"answer": "Không có quyền"})).status_code == 403
+        assert (await client.put(reply, headers=unrelated, json={"answer": "Không có quyền"})).status_code == 404
+        result = await client.put(reply, headers=doctor, json={"answer": "Mang mã lịch hẹn."})
+        assert result.status_code == 200
+        assert (await client.put(reply, headers=doctor, json={"answer": "Đổi câu trả lời"})).status_code == 409
+        inbox = (await client.get(path, headers=patient)).json()["items"]
+        assert inbox[0]["answer"] == "Mang mã lịch hẹn."
+        assert "patient_id" not in inbox[0] and "doctor_user_id" not in inbox[0]
 
 
 @pytest_asyncio.fixture(autouse=True)

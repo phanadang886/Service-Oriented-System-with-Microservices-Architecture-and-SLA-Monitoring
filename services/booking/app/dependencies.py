@@ -12,6 +12,7 @@ from services.common.errors import AppException
 class SlotDetails(BaseModel):
     slot_id: UUID
     start_time: AwareDatetime
+    end_time: AwareDatetime | None = None
     is_available: bool
     doctor_name: str
     department_name: str
@@ -91,6 +92,7 @@ async def booking_snapshot(request: Request, doctor_id: UUID, slot_id: UUID) -> 
     )
     return {
         "start_time": slot.start_time.isoformat(),
+        "end_time": slot.end_time.isoformat() if slot.end_time else None,
         "doctor_name": slot.doctor_name,
         "department_name": slot.department_name,
         "price": slot.price,

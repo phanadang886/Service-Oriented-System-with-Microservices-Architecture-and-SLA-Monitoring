@@ -22,7 +22,7 @@ function hasStarted(item) {
   return Date.parse(item.slot?.start_time) <= Date.now();
 }
 
-export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
+export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
   const [appointments, setAppointments] = useState([]);
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -189,6 +189,10 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
                     )}
                   </div>
                   <div className="appt__actions">
+                    {user.role === 'PATIENT' && item.status === 'CONFIRMED' &&
+                      Date.parse(item.slot?.end_time || item.slot?.start_time) <= Date.now() && (
+                      <button className="btn btn--secondary btn--sm" onClick={() => onRate(item)}>Đánh giá</button>
+                    )}
                     {cancelled || started ? (
                       <span className="appt__inactive">
                         {cancelled ? 'Đã huỷ · không thể thao tác' : 'Đã đến giờ khám'}

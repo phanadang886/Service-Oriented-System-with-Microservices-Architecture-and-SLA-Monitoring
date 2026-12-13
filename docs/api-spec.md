@@ -134,6 +134,10 @@ Lỗi `401` code `INVALID_CREDENTIALS`. Cố ý trả chung thông báo cho sai 
 
 Response `200`: giống hình người dùng ở `register`.
 
+### PATCH `/api/auth/me`
+
+Thay đổi tên hiển thị của tài khoản đang đăng nhập: `{ "full_name": "Nguyễn Văn Nam" }`. Tên được bỏ khoảng trắng đầu/cuối và phải dài 2–255 ký tự. Không chấp nhận trường khác. Trả `200` cùng cấu trúc với `GET /me`.
+
 ---
 
 ## Service 2 — Catalog
@@ -159,6 +163,7 @@ Tham số lọc:
 |---|---|---|
 | `department_id` | uuid | Lọc theo khoa |
 | `q` | string | Tìm theo tên |
+| `accepts_questions` | bool | `true`: chỉ hiện hồ sơ đang hoạt động liên kết với tài khoản `DOCTOR` đã xác nhận qua Auth |
 | `page`, `limit` | int | Phân trang |
 
 ```json
@@ -177,6 +182,12 @@ Tham số lọc:
 ```
 
 **Cache:** kết quả cache trong Redis 5 phút. Khi `POST`/`DELETE` bác sĩ hoặc khung giờ, phải xoá cache liên quan — không xoá thì người dùng thấy dữ liệu cũ tối đa 5 phút.
+
+### GET `/api/catalog/doctors/{doctor_id}`
+
+Trả thông tin công khai của hồ sơ đang hoạt động, với cấu trúc từng mục của danh sách bác sĩ và hai trường bổ sung: `department_description` (string hoặc `null`), `accepts_questions` (bool). Không trả `user_id`. Hồ sơ thiếu hoặc ngừng hoạt động trả `404 DOCTOR_NOT_FOUND`.
+
+Catalog xác minh liên kết qua `POST /internal/catalog/doctor-accounts` trong mạng Docker. Auth chỉ trả tập ID ứng với tài khoản `DOCTOR`; endpoint không được công bố qua gateway. Nếu Auth chưa sẵn sàng, hồ sơ vẫn đọc được với `accepts_questions: false`; danh sách lọc hỏi đáp và thao tác gửi mới trả `503 DEPENDENCY_UNAVAILABLE`.
 
 ### GET `/api/catalog/doctors/{doctor_id}/slots`
 
@@ -220,6 +231,17 @@ Trả về các khung giờ còn trống.
 ```
 
 Lỗi `409` nếu khung giờ chồng lấn, code `SLOT_OVERLAP`.
+
+### GET, POST `/api/catalog/questions`
+
+Phản hồi hộp thư có `Cache-Control: no-store` và không chứa ID tài khoản người gửi hoặc người nhận.
+
+- `GET` dùng JWT `PATIENT` hoặc `DOCTOR`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `created_at`, `answered_at` (hoặc `null`).
+- `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
+
+### PUT `/api/catalog/questions/{question_id}/answer`
+
+Chỉ `DOCTOR` được liên kết với hồ sơ nhận câu hỏi. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
 
 ---
 
@@ -300,6 +322,14 @@ Khi tạo hồ sơ qua `POST /api/catalog/doctors`, quản trị viên đặt `u
 ```
 
 `patient_name` có thể là `null` với lịch cũ chưa lưu tên. API không trả email bệnh nhân.
+
+### GET, PUT `/api/booking/appointments/{appointment_id}/rating`
+
+Chỉ chủ lịch với vai trò `PATIENT`. `GET` trả `{ "score": null }` khi chưa chấm; `PUT` nhận `{ "score": 5 }` với số nguyên từ 1 đến 5. Chỉ nhận lịch `CONFIRMED` có thời gian khám đã qua. Không đủ điều kiện trả `409 RATING_NOT_ELIGIBLE`; không sở hữu lịch trả `404`. Gửi lại cùng điểm trả `200`; đổi điểm đã gửi trả `409 RATING_ALREADY_SUBMITTED`.
+
+### GET `/api/booking/doctors/{doctor_id}/ratings`
+
+Trả thống kê công khai `{ "average": 4.5, "count": 2 }`. Khi chưa có lượt đánh giá đủ điều kiện, trả `{ "average": null, "count": 0 }`. Không trả danh tính hoặc mã lịch hẹn.
 
 ---
 

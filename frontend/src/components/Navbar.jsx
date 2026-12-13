@@ -1,6 +1,8 @@
 import React from 'react';
 
 const ROLE_LABEL = { PATIENT: 'Bệnh nhân', DOCTOR: 'Bác sĩ', ADMIN: 'Quản trị' };
+const PAGES = [['doctors', 'Tìm bác sĩ'], ['prices', 'Bảng giá'], ['questions', 'Hỏi bác sĩ'],
+  ['my-appointments', 'Lịch của tôi'], ['account', 'Cá nhân']];
 
 export default function Navbar({ user, onOpenAuth, onLogout, activeTab, setActiveTab }) {
   return (
@@ -9,20 +11,10 @@ export default function Navbar({ user, onOpenAuth, onLogout, activeTab, setActiv
         <button className="brand" onClick={() => setActiveTab('doctors')}>MedBooking</button>
 
         <nav className="tabs" aria-label="Khu vực chính">
-          <button
-            className="tab"
-            aria-current={activeTab === 'doctors' ? 'page' : undefined}
-            onClick={() => setActiveTab('doctors')}
-          >
-            Tìm bác sĩ
-          </button>
-          <button
-            className="tab"
-            aria-current={activeTab === 'my-appointments' ? 'page' : undefined}
-            onClick={() => setActiveTab('my-appointments')}
-          >
-            Lịch của tôi
-          </button>
+          {PAGES.map(([id, label]) => (
+            <button key={id} className="tab" aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}>{label}</button>
+          ))}
         </nav>
 
         <div className="account">

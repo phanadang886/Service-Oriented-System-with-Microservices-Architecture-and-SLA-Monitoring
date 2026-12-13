@@ -60,7 +60,7 @@ def public_appointment(row) -> dict:
     snapshot = row["snapshot"] or {}
     return {
         "id": row["id"], "doctor_id": row["doctor_id"],
-        "slot": {"id": row["slot_id"], "start_time": snapshot.get("start_time")},
+        "slot": {"id": row["slot_id"], "start_time": snapshot.get("start_time"), "end_time": snapshot.get("end_time")},
         "status": row["status"], "note": row["note"], "created_at": row["created_at"],
         "cancel_reason": row["cancel_reason"],
     }

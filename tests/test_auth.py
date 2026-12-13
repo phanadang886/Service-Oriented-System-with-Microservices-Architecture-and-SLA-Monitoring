@@ -15,6 +15,25 @@ from services.auth.app.config import settings
 from services.common.auth import require_role, get_current_user
 from services.common.schemas import CurrentUser
 from fastapi import Depends
+from services.auth.app.security import create_access_token
+
+
+@pytest.mark.asyncio
+async def test_edit_own_name_cannot_change_role_or_email():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        created = await client.post("/api/auth/register", json={
+            "email": "edit-profile@example.com", "password": "Example123!", "full_name": "Tên cũ",
+        })
+        token, _ = create_access_token(created.json()["id"], "PATIENT", "edit-profile@example.com")
+        headers = {"Authorization": f"Bearer {token}"}
+        assert (await client.patch("/api/auth/me", json={"full_name": "Tên mới"})).status_code == 401
+        for body in ({"full_name": "Tên mới", "role": "ADMIN"}, {"full_name": "   "},
+                     {"full_name": "Tên mới", "email": "other@example.com"}):
+            assert (await client.patch("/api/auth/me", json=body, headers=headers)).status_code == 422
+        result = await client.patch("/api/auth/me", json={"full_name": "  Tên mới  "}, headers=headers)
+        assert result.status_code == 200
+        assert result.json()["full_name"] == "Tên mới"
+        assert (await client.get("/api/auth/me", headers=headers)).json() == result.json()
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
 

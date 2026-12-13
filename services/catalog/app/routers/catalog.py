@@ -1,14 +1,15 @@
 from datetime import date, datetime, time, timezone
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
 from sqlalchemy.orm import selectinload
 
 from services.catalog.app.database import get_db
+from services.catalog.app.doctor_accounts import valid_doctor_accounts
 from services.catalog.app.models import Department, Doctor, TimeSlot
 from services.catalog.app.schemas import (
     DepartmentOut, DepartmentCreate,
-    DoctorOut, DoctorCreate,
+    DoctorOut, DoctorCreate, DoctorProfile,
     SlotOut, SlotCreate
 )
 from services.catalog.app.redis_client import get_cache, set_cache, invalidate_catalog_cache
@@ -80,14 +81,16 @@ async def create_department(
 # -------------------------------------------------------------
 @router.get("/doctors", response_model=PaginationResponse[DoctorOut])
 async def list_doctors(
+    request: Request,
     department_id: str | None = Query(None, description="Lọc theo mã khoa"),
     q: str | None = Query(None, description="Tìm kiếm theo tên bác sĩ"),
+    accepts_questions: bool = False,
     page: int = Query(1, ge=1, description="Số trang"),
     limit: int = Query(20, ge=1, le=100, description="Số lượng mỗi trang"),
     db: AsyncSession = Depends(get_db)
 ):
     cache_key = f"catalog:doctors:{department_id or 'all'}:{q or 'all'}:{page}:{limit}"
-    cached = await get_cache(cache_key)
+    cached = None if accepts_questions else await get_cache(cache_key)
     if cached:
         return cached
 
@@ -96,6 +99,10 @@ async def list_doctors(
         filters.append(Doctor.department_id == department_id)
     if q:
         filters.append(Doctor.full_name.ilike(f"%{q.strip()}%"))
+    if accepts_questions:
+        ids = list(await db.scalars(select(Doctor.user_id).where(*filters, Doctor.user_id.is_not(None)).distinct()))
+        await db.rollback()
+        filters.append(Doctor.user_id.in_(await valid_doctor_accounts(request, ids)))
 
     count_stmt = select(func.count(Doctor.id)).where(*filters)
     total = (await db.execute(count_stmt)).scalar() or 0
@@ -131,8 +138,29 @@ async def list_doctors(
         "limit": limit
     }
 
-    await set_cache(cache_key, result)
+    if not accepts_questions:
+        await set_cache(cache_key, result)
     return result
+
+
+@router.get("/doctors/{doctor_id}", response_model=DoctorProfile)
+async def doctor_profile(doctor_id: str, request: Request, db: AsyncSession = Depends(get_db)):
+    doctor = await db.scalar(select(Doctor).where(Doctor.id == doctor_id, Doctor.is_active.is_(True)))
+    if doctor is None:
+        raise AppException(404, "Không tìm thấy bác sĩ", "DOCTOR_NOT_FOUND")
+    user_id = doctor.user_id
+    profile = DoctorProfile(
+        id=doctor.id, full_name=doctor.full_name, title=doctor.title or "Bác sĩ",
+        department={"id": doctor.department.id, "name": doctor.department.name}, price=doctor.price,
+        department_description=doctor.department.description, accepts_questions=False,
+    )
+    await db.rollback()
+    if user_id:
+        try:
+            profile.accepts_questions = user_id in await valid_doctor_accounts(request, [user_id])
+        except AppException:
+            pass  # Profile and booking stay usable if Auth is temporarily unavailable.
+    return profile
 
 
 @router.post("/doctors", response_model=DoctorOut, status_code=status.HTTP_201_CREATED)

@@ -6,6 +6,7 @@ from prometheus_fastapi_instrumentator import Instrumentator
 from services.auth.app.config import settings
 from services.auth.app.database import engine, init_db
 from services.auth.app.routers.auth import router as auth_router
+from services.auth.app.routers.doctor_accounts import router as doctor_accounts_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
 
@@ -54,6 +55,7 @@ instrumentator.expose(app, endpoint="/metrics")
 
 # Router chính
 app.include_router(auth_router)
+app.include_router(doctor_accounts_router)
 
 
 @app.get("/health", tags=["Health"])

@@ -1,12 +1,17 @@
 from contextlib import asynccontextmanager
+import logging
+import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from prometheus_fastapi_instrumentator import Instrumentator
+from sqlalchemy.exc import SQLAlchemyError
 
 from services.catalog.app.booking_lookup import router as booking_lookup_router
 from services.catalog.app.config import settings
 from services.catalog.app.database import engine, init_db
 from services.catalog.app.routers.catalog import router as catalog_router
+from services.catalog.app.routers.questions import router as questions_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
 
@@ -19,10 +24,12 @@ async def lifespan(app: FastAPI):
         await init_db()
     except Exception as e:
         print(f"[catalog-service] DB init warning (sẽ dùng migration khi lên Docker): {e}")
-    try:
-        yield
-    finally:
-        await engine.dispose()
+    async with httpx.AsyncClient(timeout=2) as client:
+        app.state.auth_http = client
+        try:
+            yield
+        finally:
+            await engine.dispose()
 
 
 app = FastAPI(
@@ -36,6 +43,20 @@ app.add_middleware(RequestIDMiddleware)
 app.add_exception_handler(AppException, app_exception_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
+
+@app.middleware("http")
+async def protect_question_responses(request, call_next):
+    path = request.url.path
+    if path != "/api/catalog/questions" and not path.startswith("/api/catalog/questions/"):
+        return await call_next(request)
+    try:
+        response = await call_next(request)
+    except SQLAlchemyError:
+        logging.getLogger("catalog.questions").warning("Unable to access private questions")
+        response = JSONResponse({"code": "QUESTIONS_UNAVAILABLE", "detail": "Hộp thư tạm thời không khả dụng"}, status_code=503)
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
 instrumentator = Instrumentator(
     should_group_status_codes=False,
     should_ignore_untemplated=True,
@@ -48,6 +69,7 @@ instrumentator.instrument(app, metric_namespace="catalog_service", latency_lowr_
 instrumentator.expose(app, endpoint="/metrics")
 
 app.include_router(catalog_router)
+app.include_router(questions_router)
 app.include_router(booking_lookup_router)
 
 

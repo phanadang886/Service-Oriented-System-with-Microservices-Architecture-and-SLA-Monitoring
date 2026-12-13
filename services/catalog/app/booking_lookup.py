@@ -73,7 +73,7 @@ async def booking_slot(doctor_id: UUID, slot_id: UUID, db: AsyncSession = Depend
         raise AppException(404, "Không tìm thấy khung giờ của bác sĩ", "SLOT_NOT_FOUND")
     slot, doctor_name, price, user_id, department_name = row
     return {
-        "slot_id": slot.id, "start_time": slot.start_time, "is_available": slot.is_available,
+        "slot_id": slot.id, "start_time": slot.start_time, "end_time": slot.end_time, "is_available": slot.is_available,
         "doctor_name": doctor_name, "department_name": department_name,
         "price": price, "doctor_user_id": user_id,
     }

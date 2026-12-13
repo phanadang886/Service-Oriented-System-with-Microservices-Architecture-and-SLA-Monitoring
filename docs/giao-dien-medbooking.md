@@ -12,3 +12,19 @@ Mục tiêu là giúp người dùng so sánh bác sĩ, đọc phí khám và bi
 - Giữ hình thức tiết chế: viền mảnh, bo góc nhẹ, không gradient, không bóng đổ đậm và không dùng ảnh chân dung hay icon trang trí thay cho thông tin.
 
 Áp dụng các quy ước này cho màn hình mới và các luồng mở rộng. Chọn bố cục theo tác vụ, nhưng giữ nguyên hệ màu, kiểu chữ, điều khiển và cách trình bày trạng thái.
+
+## Mở rộng bản web
+
+Ảnh BND Care giúp xác định các mục người dùng cần tìm. [BookingCare](https://bookingcare.vn/) là tham khảo về cách nhóm danh mục bác sĩ và phí khám. MedBooking giữ cấu trúc điều hướng web và dùng token Figma hiện có.
+
+- **Hồ sơ bác sĩ:** mở bằng tên bác sĩ trong danh sách. Hiện chức danh, chuyên khoa, mô tả khoa nếu có, phí khám, khung giờ mở gần nhất và điểm tổng hợp. Nút **Chọn lịch** mở luồng đặt lịch hiện tại. Hồ sơ thiếu thông tin chỉ hiện dữ liệu có nguồn.
+- **Bảng giá:** dùng danh mục Catalog, tìm theo tên hoặc lọc theo khoa. Giá VND là phí khám minh họa của từng bác sĩ, chưa gồm xét nghiệm và thuốc.
+- **Hỏi bác sĩ:** hộp thư riêng, gửi câu hỏi về lịch và chuẩn bị đi khám. Bệnh nhân xem câu đã gửi; bác sĩ liên kết xem và trả lời câu được gửi cho mình. Có trạng thái **Chờ trả lời/Đã trả lời**, phân trang, tải lại. Không nhập dữ liệu sức khỏe nhạy cảm.
+- **Đánh giá:** trong **Lịch của tôi**, bệnh nhân gửi một điểm từ 1 đến 5 cho lịch đã xác nhận và đã qua. Hồ sơ bác sĩ chỉ hiện trung bình và số lượt; khi rỗng ghi **Chưa có đánh giá**.
+- **Cá nhân:** xem email và vai trò, sửa họ tên hiển thị. Yêu cầu đăng nhập để tải dữ liệu.
+
+## Dữ liệu demo hỏi bác sĩ
+
+Sau khi nạp danh mục mẫu, chạy `python scripts/seed_demo_doctor.py` trên stack demo local. Lệnh tạo hồ sơ hư cấu **Bác sĩ MedBooking Demo** và tài khoản `DOCTOR` tương ứng. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-doctor-8080.json`, đã được Git bỏ qua. Nếu dùng project thử riêng, chỉ rõ `--gateway-port` và `--postgres-port` của cùng stack; đặt `REDIS_URL` trỏ Redis thử để xoá đúng cache.
+
+Đăng nhập bằng tài khoản bệnh nhân riêng, gửi câu hỏi từ hồ sơ. Đổi sang tài khoản bác sĩ thử nghiệm, mở **Hỏi bác sĩ** để trả lời, rồi kiểm tra lại từ tài khoản bệnh nhân. Để tạo hồ sơ thủ công, quản trị viên dùng `POST /api/catalog/doctors` với `user_id` của tài khoản `DOCTOR` thử nghiệm.

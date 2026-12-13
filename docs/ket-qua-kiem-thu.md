@@ -235,3 +235,10 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 - `scripts/check_booking.py --gateway http://127.0.0.1:28080`: xác nhận quyền xem/hủy, đặt lại cùng khung giờ và hai bản ghi `SENT` qua API Notification.
 - 50 client cùng đặt một slot: 1 HTTP `201`, 49 `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED` trong PostgreSQL.
 - Locust ba pha, 40 giây, từ 1 lên 4 rồi 8 người dùng: 293 request, 0 lỗi; 34 lượt đặt và 34 lượt hủy. Đây là kiểm tra luồng tải ở mức thấp; kết quả đo điểm gãy SLO vẫn ở mục tuần 4.
+
+## 14/12/2026 — Mở rộng MedBooking bản web
+
+- Trên Compose project `slo-panh-fresh`, PostgreSQL áp dụng revision Booking `0004` và Catalog `9c8075df38b4`. `pytest` đạt 62 ca, không bỏ qua, gồm gửi câu hỏi đồng thời, hai phản hồi cạnh tranh và chấm điểm khi lịch bị hủy.
+- `node --test frontend/tests/session.test.js`: 2 ca đạt. Yêu cầu mới và phản hồi đang chờ đều bị từ chối nếu tài khoản đã đổi ở tab khác.
+- Build Vite thành công. Trên trình duyệt đã thử lọc phí, mở hồ sơ, mở hộp thoại đặt lịch, gửi câu hỏi và đọc phản hồi, sửa tên hiển thị, gửi điểm và xem điểm tổng hợp.
+- Các màn **Bảng giá**, **Hỏi bác sĩ** và **Cá nhân** không tràn ngang ở 320, 768, 1024 và 1440 px.

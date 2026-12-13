@@ -1,4 +1,4 @@
-from sqlalchemy import BigInteger, Column, DateTime, Identity, MetaData, String, Table, Text, Uuid, func
+from sqlalchemy import BigInteger, CheckConstraint, Column, DateTime, ForeignKey, Identity, Integer, MetaData, String, Table, Text, Uuid, func
 from sqlalchemy.dialects.postgresql import JSONB
 
 metadata = MetaData()
@@ -20,4 +20,12 @@ outbox = Table(
     "booking_outbox", metadata,
     Column("sequence", BigInteger, Identity(), primary_key=True),
     Column("event", JSONB, nullable=False),
+)
+
+ratings = Table(
+    "appointment_ratings", metadata,
+    Column("appointment_id", Uuid, ForeignKey("appointments.id", ondelete="CASCADE"), primary_key=True),
+    Column("doctor_id", Uuid, nullable=False, index=True),
+    Column("score", Integer, nullable=False),
+    CheckConstraint("score BETWEEN 1 AND 5", name="ck_appointment_rating_score"),
 )

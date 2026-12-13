@@ -1,5 +1,5 @@
 from datetime import datetime
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 from services.auth.app.models import RoleEnum
 
 
@@ -39,6 +39,11 @@ class UserResponse(BaseModel):
 class UserInToken(BaseModel):
     id: str
     role: str
+
+
+class ProfileUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    full_name: str = Field(min_length=2, max_length=255)
 
 
 class TokenResponse(BaseModel):

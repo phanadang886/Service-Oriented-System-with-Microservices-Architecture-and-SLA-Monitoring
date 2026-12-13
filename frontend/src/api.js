@@ -1,32 +1,61 @@
 const API_BASE = '/api';
+const SESSION_KEY = 'medbooking_session';
+const legacySession = () => {
+  const token = localStorage.getItem('access_token');
+  const user = localStorage.getItem('current_user');
+  return token && user ? JSON.stringify({ token, user: JSON.parse(user) }) : null;
+};
 
-export function getStoredToken() {
-  return localStorage.getItem('access_token');
+function readSession() {
+  try {
+    return localStorage.getItem(SESSION_KEY) ?? legacySession();
+  } catch {
+    return null;
+  }
 }
 
-export function setStoredToken(token) {
-  if (token) {
-    localStorage.setItem('access_token', token);
-  } else {
-    localStorage.removeItem('access_token');
+let activeSession = readSession();
+let sessionVersion = 0;
+
+export function getSessionVersion() {
+  return sessionVersion;
+}
+
+function assertSession(version = sessionVersion) {
+  if (activeSession !== readSession() || sessionVersion !== version) {
+    throw Object.assign(new Error('Phiên đăng nhập đã thay đổi.'), { status: 401, code: 'SESSION_CHANGED' });
   }
 }
 
 export function getStoredUser() {
-  const user = localStorage.getItem('current_user');
-  return user ? JSON.parse(user) : null;
+  try { return JSON.parse(activeSession)?.user ?? null; } catch { return null; }
 }
 
 export function setStoredUser(user) {
-  if (user) {
-    localStorage.setItem('current_user', JSON.stringify(user));
-  } else {
-    localStorage.removeItem('current_user');
-  }
+  assertSession();
+  const session = JSON.parse(activeSession);
+  if (!session || session.user.id !== user.id) return;
+  saveSession({ ...session, user });
+}
+
+function saveSession(session) {
+  localStorage.removeItem('access_token');
+  localStorage.removeItem('current_user');
+  activeSession = JSON.stringify(session);
+  localStorage.setItem(SESSION_KEY, activeSession);
+}
+
+export function handleSessionStorage(event) {
+  if (event.key !== null && event.key !== SESSION_KEY && !['access_token', 'current_user'].includes(event.key)) return;
+  if (readSession() === activeSession) return;
+  // Reload before using credentials from the other tab; old forms must not adopt its identity.
+  window.location.reload();
 }
 
 export async function apiRequest(endpoint, options = {}) {
-  const token = getStoredToken();
+  assertSession();
+  const version = sessionVersion;
+  const token = JSON.parse(activeSession)?.token;
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {})
@@ -42,6 +71,7 @@ export async function apiRequest(endpoint, options = {}) {
   });
 
   const data = await response.json().catch(() => null);
+  assertSession(version);
 
   if (!response.ok) {
     const error = new Error(data?.detail || 'Đã có lỗi xảy ra');
@@ -62,8 +92,8 @@ export async function loginUser(email, password) {
     method: 'POST',
     body: JSON.stringify({ email, password })
   });
-  setStoredToken(data.access_token);
-  setStoredUser(data.user);
+  sessionVersion += 1;
+  saveSession({ token: data.access_token, user: data.user });
   return data;
 }
 
@@ -74,13 +104,18 @@ export async function registerUser(email, password, full_name, role = 'PATIENT')
   });
 }
 
-export async function getCurrentUser() {
-  return await apiRequest('/auth/me');
+export async function getCurrentUser(signal) {
+  return await apiRequest('/auth/me', { signal });
+}
+
+export async function updateProfile(full_name) {
+  return apiRequest('/auth/me', { method: 'PATCH', body: JSON.stringify({ full_name }) });
 }
 
 export function logoutUser() {
-  setStoredToken(null);
-  setStoredUser(null);
+  assertSession();
+  sessionVersion += 1;
+  saveSession(null);
 }
 
 // ---------------------------------------------
@@ -90,11 +125,44 @@ export async function fetchDepartments(page = 1, limit = 50) {
   return await apiRequest(`/catalog/departments?page=${page}&limit=${limit}`);
 }
 
-export async function fetchDoctors({ department_id, q, page = 1, limit = 20 } = {}) {
+export async function fetchDoctors({ department_id, q, page = 1, limit = 20, acceptsQuestions, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   if (department_id) params.append('department_id', department_id);
   if (q) params.append('q', q);
-  return await apiRequest(`/catalog/doctors?${params.toString()}`);
+  if (acceptsQuestions) params.set('accepts_questions', 'true');
+  return await apiRequest(`/catalog/doctors?${params.toString()}`, { signal });
+}
+
+export function fetchDoctorProfile(id, signal) {
+  return apiRequest(`/catalog/doctors/${encodeURIComponent(id)}`, { signal });
+}
+
+export function fetchDoctorRatings(id, signal) {
+  return apiRequest(`/booking/doctors/${encodeURIComponent(id)}/ratings`, { signal });
+}
+
+export function fetchRating(id, signal) {
+  return apiRequest(`/booking/appointments/${encodeURIComponent(id)}/rating`, { signal });
+}
+
+export function submitRating(id, score) {
+  return apiRequest(`/booking/appointments/${encodeURIComponent(id)}/rating`, {
+    method: 'PUT', body: JSON.stringify({ score }),
+  });
+}
+
+export function fetchQuestions(page, signal) {
+  return apiRequest(`/catalog/questions?page=${page}&limit=10`, { signal });
+}
+
+export function sendQuestion(id, doctor_id, question) {
+  return apiRequest('/catalog/questions', { method: 'POST', body: JSON.stringify({ id, doctor_id, question }) });
+}
+
+export function sendAnswer(id, answer) {
+  return apiRequest(`/catalog/questions/${encodeURIComponent(id)}/answer`, {
+    method: 'PUT', body: JSON.stringify({ answer }),
+  });
 }
 
 export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false, signal } = {}) {

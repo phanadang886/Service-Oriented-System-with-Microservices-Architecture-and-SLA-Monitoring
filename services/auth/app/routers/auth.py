@@ -4,7 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from services.auth.app.database import get_db
 from services.auth.app.models import User, RoleEnum
-from services.auth.app.schemas import RegisterRequest, LoginRequest, UserResponse, TokenResponse, UserInToken
+from services.auth.app.schemas import ProfileUpdate, RegisterRequest, LoginRequest, UserResponse, TokenResponse, UserInToken
 from services.auth.app.security import hash_password, verify_password, create_access_token
 from services.common.errors import AppException
 from services.common.auth import get_current_user
@@ -102,4 +102,13 @@ async def get_me(
             code="USER_NOT_FOUND"
         )
 
+    return user
+
+
+@router.patch("/me", response_model=UserResponse)
+async def update_me(body: ProfileUpdate, current_user: CurrentUser = Depends(get_current_user),
+                    db: AsyncSession = Depends(get_db)):
+    user = await get_me(current_user, db)
+    user.full_name = body.full_name
+    await db.commit()
     return user

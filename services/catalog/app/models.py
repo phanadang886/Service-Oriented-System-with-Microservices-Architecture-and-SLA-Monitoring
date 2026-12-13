@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Index, Text, func
 from sqlalchemy.orm import relationship
 from services.catalog.app.database import Base
 
@@ -45,3 +45,16 @@ class TimeSlot(Base):
     __table_args__ = (
         Index("idx_doctor_slot_time", "doctor_id", "start_time", "end_time"),
     )
+
+
+class DoctorQuestion(Base):
+    __tablename__ = "doctor_questions"
+
+    id = Column(String(36), primary_key=True)
+    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=False)
+    doctor_user_id = Column(String(36), nullable=False, index=True)
+    patient_id = Column(String(36), nullable=False, index=True)
+    question = Column(Text, nullable=False)
+    answer = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    answered_at = Column(DateTime(timezone=True))
