@@ -10,7 +10,7 @@
 **Base URL qua gateway:**
 
 ```
-http://localhost/api/{service}
+http://localhost:8080/api/{service}
 ```
 
 | Service | Tiền tố | Cổng nội bộ |
@@ -283,7 +283,23 @@ Lỗi `409` code `ALREADY_CANCELLED` nếu đã hủy rồi.
 
 ### GET `/api/booking/doctors/{doctor_id}/schedule`
 
-Lịch của một bác sĩ, nhóm theo ngày.
+Chỉ tài khoản `DOCTOR` được liên kết với hồ sơ đang hoạt động mới xem được lịch.
+Vai trò khác nhận `403`. Hồ sơ không tồn tại, chưa liên kết hoặc thuộc bác sĩ khác đều trả `404 DOCTOR_NOT_FOUND`.
+Khi tạo hồ sơ qua `POST /api/catalog/doctors`, quản trị viên đặt `user_id` bằng UUID tài khoản `DOCTOR` trong Auth.
+
+`date_from` là ngày bắt đầu (`YYYY-MM-DD`, mặc định hôm nay theo giờ Việt Nam), `days` là số ngày (1–31, mặc định 7). API trả các lịch `CONFIRMED` theo giờ khám tăng dần, phân trang theo lịch hẹn (`page=1`, `limit=20`, tối đa 100), rồi nhóm các lịch trên trang theo ngày Việt Nam (UTC+7). `total` đếm lịch hẹn trong khoảng ngày, không đếm nhóm ngày. Một ngày có thể xuất hiện ở hai trang.
+
+```json
+{
+  "items": [{"date": "2027-02-02", "appointments": [{
+    "id": "uuid", "slot": {"id": "uuid", "start_time": "2027-02-02T02:00:00Z"},
+    "status": "CONFIRMED", "patient_name": "Nguyễn Văn Nam", "note": null
+  }]}],
+  "total": 1, "page": 1, "limit": 20
+}
+```
+
+`patient_name` có thể là `null` với lịch cũ chưa lưu tên. API không trả email bệnh nhân.
 
 ---
 

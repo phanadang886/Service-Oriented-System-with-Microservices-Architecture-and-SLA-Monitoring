@@ -107,11 +107,11 @@ docker compose -p slo-week2-check port postgres 5432
 Nạp dữ liệu vào volume thử bằng script seed. Trong phiên chạy seed, đổi host và port của `AUTH_DB_URL`, `CATALOG_DB_URL` và `BOOKING_DB_URL` sang `127.0.0.1:15432`, giữ nguyên tên DB và thông tin xác thực. Dùng `ALEMBIC_DB_HOST=127.0.0.1` và `REDIS_URL=redis://127.0.0.1:16379/0` cho tiến trình seed trên host; giữ cấu hình mạng nội bộ của Compose khi khởi động container.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/check_booking.py
+.\.venv\Scripts\python.exe scripts/check_booking.py --gateway http://127.0.0.1:18080
 docker compose -p slo-week2-check logs auth-service catalog-service booking-service
 ```
 
-Script tạo tài khoản và lịch thử, kiểm tra tranh chấp, quyền hủy và các event. Đối chiếu mã request in ra với log. Phép thử SIGTERM và pool dùng khóa bảng chủ động trên DB thử; không chạy phép thử khóa trên DB chính.
+Script tạo tài khoản và lịch thử, kiểm tra tranh chấp, quyền hủy và hai bản ghi `SENT` qua API Notification. Worker xóa event khỏi Redis sau khi xác nhận, nên đọc bản ghi đã lưu để tránh bỏ sót event đã xử lý. Đối chiếu mã request in ra với log. Phép thử SIGTERM và pool dùng khóa bảng chủ động trên DB thử; không chạy phép thử khóa trên DB chính.
 
 Docker Desktop mất kết nối tới Linux Engine giữa hai lượt kiểm tra. Sau khi khởi động lại Docker Desktop, phép thử HTTP/Redis chạy lại thành công; các số đo Redis gián đoạn, SIGTERM và pool được lấy sau khi Engine hoạt động lại.
 

@@ -33,3 +33,11 @@ async def test_my_appointments_requires_authentication_and_reuses_request_id():
         )
     assert response.status_code == 401
     assert response.headers["X-Request-ID"] == "week2-test-id"
+
+
+@pytest.mark.asyncio
+async def test_doctor_schedule_requires_authentication():
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.get(f"/api/booking/doctors/{uuid4()}/schedule")
+    assert response.status_code == 401
+    assert response.json()["code"] == "UNAUTHORIZED"

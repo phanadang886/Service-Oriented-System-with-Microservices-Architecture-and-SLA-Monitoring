@@ -1,6 +1,7 @@
 """Exercise Booking concurrency on an isolated running stack with a free slot."""
 import asyncio
 import os
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import pytest
@@ -88,3 +89,106 @@ async def test_two_patients_contend_for_one_slot():
                         f"/api/booking/appointments/{appointment}/cancel",
                         headers=auth, json={"reason": "Booking integration test completed"},
                     )
+
+
+@pytest.mark.asyncio
+async def test_doctor_schedule_uses_catalog_ownership_and_local_slot_dates():
+    gateway = os.getenv("TEST_BOOKING_GATEWAY_URL")
+    booking_url = os.getenv("TEST_BOOKING_DB_URL")
+    catalog_url = os.getenv("TEST_CATALOG_DB_URL")
+    if not all((gateway, booking_url, catalog_url)):
+        pytest.skip("Set TEST_BOOKING_GATEWAY_URL, TEST_BOOKING_DB_URL and TEST_CATALOG_DB_URL")
+
+    async with AsyncClient(base_url=gateway, timeout=15) as client:
+        async def register(role):
+            credentials = {"email": f"schedule-{uuid4().hex}@example.com", "password": "Schedule123!"}
+            reply = await client.post("/api/auth/register", json={**credentials, "full_name": "Schedule test", "role": role})
+            assert reply.status_code == 201, reply.text
+            login = await client.post("/api/auth/login", json=credentials)
+            assert login.status_code == 200, login.text
+            return reply.json()["id"], {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        owner, owner_headers = await register("DOCTOR")
+        _, other_headers = await register("DOCTOR")
+        patient, patient_headers = await register("PATIENT")
+        catalog_db = create_async_engine(catalog_url)
+        booking_db = create_async_engine(booking_url)
+        department, doctor = str(uuid4()), str(uuid4())
+        first, second, cancelled, outside = (str(uuid4()) for _ in range(4))
+        slots = {
+            first: datetime(2030, 2, 1, 16, 45, tzinfo=timezone.utc),
+            second: datetime(2030, 2, 1, 17, 0, tzinfo=timezone.utc),
+            cancelled: datetime(2030, 2, 2, 3, 0, tzinfo=timezone.utc),
+            outside: datetime(2030, 2, 2, 17, 0, tzinfo=timezone.utc),
+        }
+        appointments = {slot: str(uuid4()) for slot in slots}
+        path = f"/api/booking/doctors/{doctor}/schedule"
+        query = {"date_from": "2030-02-01", "days": 2}
+        try:
+            async with catalog_db.begin() as conn:
+                await conn.execute(text("INSERT INTO departments (id, name) VALUES (:id, :name)"),
+                                   {"id": department, "name": f"Schedule {department}"})
+                await conn.execute(text("INSERT INTO doctors (id, user_id, department_id, full_name, price, is_active) "
+                                        "VALUES (:id, :user, :department, 'Test doctor', 0, true)"),
+                                   {"id": doctor, "user": owner, "department": department})
+                for slot, start in slots.items():
+                    await conn.execute(text("INSERT INTO time_slots (id, doctor_id, start_time, end_time, is_available, created_at) "
+                                            "VALUES (:id, :doctor, :start, :end, true, now())"),
+                                       {"id": slot, "doctor": doctor, "start": start, "end": start + timedelta(minutes=15)})
+                # Place both confirmed appointments past the first internal batch.
+                await conn.execute(text("INSERT INTO time_slots (id, doctor_id, start_time, end_time, is_available, created_at) "
+                                        "SELECT gen_random_uuid(), :doctor, start, start + interval '1 minute', true, now() "
+                                        "FROM generate_series(TIMESTAMPTZ '2030-02-01 13:00Z', "
+                                        "TIMESTAMPTZ '2030-02-01 14:39Z', interval '1 minute') AS start"), {"doctor": doctor})
+            async with booking_db.begin() as conn:
+                for slot in slots:
+                    await conn.execute(text("INSERT INTO appointments (id, patient_id, doctor_id, slot_id, status) "
+                                            "VALUES (:id, :patient, :doctor, :slot, :status)"),
+                                       {"id": appointments[slot], "patient": patient, "doctor": doctor, "slot": slot,
+                                        "status": "CANCELLED" if slot == cancelled else "CONFIRMED"})
+                await conn.execute(text("UPDATE appointments SET snapshot = CAST(:snapshot AS jsonb) WHERE id = :id"),
+                                   {"snapshot": '{"patient_name":"Test Patient","patient_email":"private@example.com"}',
+                                    "id": appointments[second]})
+
+            assert (await client.get(path, params=query, headers=patient_headers)).status_code == 403
+            denied = await client.get(path, params=query, headers=other_headers)
+            missing = await client.get(f"/api/booking/doctors/{uuid4()}/schedule", params=query, headers=owner_headers)
+            assert denied.status_code == missing.status_code == 404
+            assert denied.json()["code"] == missing.json()["code"] == "DOCTOR_NOT_FOUND"
+
+            result = await client.get(path, params=query, headers=owner_headers)
+            assert result.status_code == 200, result.text
+            body = result.json()
+            assert body["total"] == 2
+            assert [(day["date"], [row["id"] for row in day["appointments"]]) for day in body["items"]] == [
+                ("2030-02-01", [appointments[first]]), ("2030-02-02", [appointments[second]]),
+            ]
+            assert body["items"][1]["appointments"][0]["slot"]["id"] == second
+            assert body["items"][0]["appointments"][0]["patient_name"] is None
+            assert body["items"][1]["appointments"][0]["patient_name"] == "Test Patient"
+            assert "private@example.com" not in result.text
+            page = await client.get(path, params={**query, "page": 2, "limit": 1}, headers=owner_headers)
+            assert page.json()["items"] == body["items"][1:]
+            assert page.json()["total"] == 2
+            empty = await client.get(path, params={"date_from": "2030-02-04"}, headers=owner_headers)
+            assert empty.status_code == 200
+            assert empty.json() == {"items": [], "total": 0, "page": 1, "limit": 20}
+            invalid = await client.get(path, params={**query, "days": 32}, headers=owner_headers)
+            assert invalid.status_code == 422
+            for invalid_date in ("0001-01-01", "9999-12-31"):
+                result = await client.get(path, params={**query, "date_from": invalid_date}, headers=owner_headers)
+                assert result.status_code == 422
+
+            for change in ("is_active = false", "is_active = true, user_id = NULL"):
+                async with catalog_db.begin() as conn:
+                    await conn.execute(text(f"UPDATE doctors SET {change} WHERE id = :id"), {"id": doctor})
+                result = await client.get(path, params=query, headers=owner_headers)
+                assert result.status_code == 404
+                assert result.json()["code"] == "DOCTOR_NOT_FOUND"
+        finally:
+            async with booking_db.begin() as conn:
+                await conn.execute(text("DELETE FROM appointments WHERE doctor_id = :doctor"), {"doctor": doctor})
+            async with catalog_db.begin() as conn:
+                await conn.execute(text("DELETE FROM departments WHERE id = :id"), {"id": department})
+            await booking_db.dispose()
+            await catalog_db.dispose()

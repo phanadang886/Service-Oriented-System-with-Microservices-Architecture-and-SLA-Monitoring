@@ -1,18 +1,16 @@
 """Run the Week 2 Booking acceptance check on the isolated Compose stack."""
 
+import argparse
 import asyncio
-import json
 import secrets
 from collections import Counter
 from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
-from dotenv import dotenv_values
-from redis.asyncio import Redis
 
 
-async def verify_booking(http: httpx.AsyncClient, redis: Redis, stream: str) -> None:
+async def verify_booking(http: httpx.AsyncClient) -> None:
     async def request(method: str, path: str, status: int, **kwargs):
         reply = await http.request(method, path, **kwargs)
         assert reply.status_code == status, (path.split("?")[0], reply.status_code, status)
@@ -26,18 +24,12 @@ async def verify_booking(http: httpx.AsyncClient, redis: Redis, stream: str) -> 
 
     doctors = (await request("GET", "/api/catalog/doctors?limit=2", 200)).json()["items"]
     doctor_id = doctors[0]["id"]
-    slots = (await request("GET", f"/api/catalog/doctors/{doctor_id}/slots?limit=100", 200)).json()["items"]
+    slots = (await request("GET", f"/api/catalog/doctors/{doctor_id}/slots?upcoming=true&limit=100", 200)).json()["items"]
     future = [s for s in slots if s["is_available"] and datetime.fromisoformat(s["start_time"]) > datetime.now(timezone.utc)]
     assert future, "Seed the isolated stack with current time slots before checking Booking"
-    # Seed may already have booked some slots. Prefer one not present in any prior smoke-test event.
-    taken = {
-        json.loads(fields["event"])["payload"]["slot_id"]
-        for _, fields in await redis.xrange(stream) if "event" in fields
-    }
+    # Seed may have booked some slots. Try another if both clients receive SLOT_TAKEN.
     left, right = await register(), await register()
     for number, slot in enumerate(future):
-        if slot["id"] in taken:
-            continue
         prefix = f"week2-{uuid4().hex[:10]}-{number}"
         payload = {"doctor_id": doctor_id, "slot_id": slot["id"], "note": "Integration test"}
         responses = await asyncio.gather(*(
@@ -73,18 +65,19 @@ async def verify_booking(http: httpx.AsyncClient, redis: Redis, stream: str) -> 
     assert result["total"] == 1 and result["items"][0]["id"] == created["id"]
     print("Ownership: detail/cancel by another user HTTP 404; owner cancel HTTP 200; repeat HTTP 409; filter correct")
 
+    # The worker deletes acknowledged stream entries. Verify the durable records
+    # of the fresh patient before making any further bookings with this account.
     for _ in range(30):
-        events = [json.loads(fields["event"]) for _, fields in await redis.xrange(stream) if "event" in fields]
-        matching = list({
-            e["event_id"]: e for e in events if e["payload"]["appointment_id"] == created["id"]
-        }.values())
-        if len(matching) >= 2:
+        logs = (await request("GET", "/api/notification/logs?limit=3", 200, headers=owner)).json()
+        if logs["total"] >= 2:
             break
         await asyncio.sleep(0.3)
-    assert [e["event_type"] for e in matching] == ["appointment.created", "appointment.cancelled"]
-    assert matching[0]["request_id"] == request_id
-    assert matching[1]["payload"]["cancel_reason"] == "Smoke test"
-    print("Redis Stream: 1 distinct appointment.created, 1 distinct appointment.cancelled in order")
+    assert logs["total"] == 2, logs
+    assert [(entry["event_type"], entry["status"]) for entry in logs["items"]] == [
+        ("appointment.cancelled", "SENT"), ("appointment.created", "SENT"),
+    ], logs
+    assert len({entry["event_id"] for entry in logs["items"]}) == 2, logs
+    print("Notification API: one SENT record each for creation and cancellation")
 
     rebooked = await request("POST", "/api/booking/appointments", 201, headers=other, json=payload)
     assert rebooked.json()["slot"]["id"] == slot["id"]
@@ -96,13 +89,12 @@ async def verify_booking(http: httpx.AsyncClient, redis: Redis, stream: str) -> 
     print("Slot/doctor mismatch: HTTP 404")
 
 
-async def main() -> None:
-    async with (
-        httpx.AsyncClient(base_url="http://127.0.0.1:18080", timeout=12) as http,
-        Redis.from_url("redis://127.0.0.1:16379/0", decode_responses=True) as redis,
-    ):
-        await verify_booking(http, redis, dotenv_values(".env").get("BOOKING_EVENTS_STREAM") or "appointment_events")
+async def main(gateway: str) -> None:
+    async with httpx.AsyncClient(base_url=gateway, timeout=12) as http:
+        await verify_booking(http)
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--gateway", default="http://127.0.0.1:18080", help="Gateway URL of the isolated test stack")
+    asyncio.run(main(parser.parse_args().gateway))

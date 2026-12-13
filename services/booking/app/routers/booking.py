@@ -2,7 +2,8 @@
 
 Gateway forwards the path unchanged, so every route lives under /api/booking.
 """
-from datetime import datetime, timezone
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -13,16 +14,18 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.booking.app.database import get_db
-from services.booking.app.dependencies import booking_snapshot
+from services.booking.app.dependencies import booking_snapshot, doctor_schedule_slots
 from services.booking.app.events import enqueue
 from services.booking.app.models import appointments
 from services.common.auth import require_role
 from services.common.errors import AppException
-from services.common.schemas import CurrentUser
+from services.common.schemas import CurrentUser, PaginationResponse
 
 router = APIRouter(prefix="/api/booking", tags=["Booking"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"]))]
+Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"]))]
+CLINIC_TZ = timezone(timedelta(hours=7))
 
 
 class AppointmentCreate(BaseModel):
@@ -33,6 +36,24 @@ class AppointmentCreate(BaseModel):
 
 class AppointmentCancel(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
+
+
+class ScheduledSlot(BaseModel):
+    id: UUID
+    start_time: datetime
+
+
+class ScheduledAppointment(BaseModel):
+    id: UUID
+    slot: ScheduledSlot
+    status: Literal["CONFIRMED"] = "CONFIRMED"
+    patient_name: str | None
+    note: str | None
+
+
+class ScheduleDay(BaseModel):
+    date: date
+    appointments: list[ScheduledAppointment]
 
 
 def public_appointment(row) -> dict:
@@ -64,6 +85,65 @@ def not_found() -> AppException:
 def api_health() -> dict:
     """Smoke test through the gateway."""
     return {"status": "ok", "service": "booking"}
+
+
+@router.get("/doctors/{doctor_id}/schedule", response_model=PaginationResponse[ScheduleDay])
+async def doctor_schedule(
+    doctor_id: UUID, request: Request, user: Doctor, db: DB,
+    date_from: date | None = None, days: int = Query(default=7, ge=1, le=31),
+    page: int = Query(default=1, ge=1), limit: int = Query(default=20, ge=1, le=100),
+) -> PaginationResponse[ScheduleDay]:
+    start_day = date_from or datetime.now(CLINIC_TZ).date()
+    if start_day == date.min or start_day > date.max - timedelta(days=days):
+        raise AppException(422, "Khoảng ngày vượt quá giới hạn", "VALIDATION_ERROR")
+    start = datetime.combine(start_day, time.min, CLINIC_TZ)
+    end = start + timedelta(days=days)
+    user_id = owner_id(user)
+    confirmed = (
+        appointments.c.doctor_id == doctor_id,
+        appointments.c.status == "CONFIRMED",
+    )
+    offset = (page - 1) * limit
+    total = 0
+    page_slots = []
+    cursor = None
+    while True:
+        batch = await doctor_schedule_slots(request, doctor_id, user_id, start, end, cursor)
+        if batch.slots:
+            # Release the connection before the next HTTP request to Catalog.
+            async with db.begin():
+                booked = set(await db.scalars(select(appointments.c.slot_id).where(
+                    *confirmed, appointments.c.slot_id.in_([slot.slot_id for slot in batch.slots]),
+                )))
+            for slot in batch.slots:
+                if slot.slot_id in booked:
+                    if offset <= total < offset + limit:
+                        page_slots.append(slot)
+                    total += 1
+        if not batch.has_more:
+            break
+        cursor = batch.slots[-1]
+
+    grouped: dict[date, list[ScheduledAppointment]] = defaultdict(list)
+    if page_slots:
+        rows = (await db.execute(select(appointments).where(
+            *confirmed, appointments.c.slot_id.in_([slot.slot_id for slot in page_slots]),
+        ))).mappings()
+        by_slot = {row["slot_id"]: row for row in rows}
+    else:
+        by_slot = {}
+    for slot in page_slots:
+        row = by_slot.get(slot.slot_id)
+        if row is None:  # The patient may have cancelled since the count.
+            continue
+        grouped[slot.start_time.astimezone(CLINIC_TZ).date()].append(ScheduledAppointment(
+            id=row["id"], slot=ScheduledSlot(id=slot.slot_id, start_time=slot.start_time),
+            patient_name=(row["snapshot"] or {}).get("patient_name"), note=row["note"],
+        ))
+    return PaginationResponse(
+        items=[ScheduleDay(date=day, appointments=entries) for day, entries in grouped.items()],
+        total=total, page=page, limit=limit,
+    )
 
 
 @router.post("/appointments", status_code=201)

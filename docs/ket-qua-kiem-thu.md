@@ -226,3 +226,12 @@ python load/scale_bench.py --project slo-week4 --replicas 1
 ```
 
 `load/accounts.py` gán mỗi user ảo một tài khoản riêng. Trước đây user ảo chọn tài khoản ngẫu nhiên nên hai user có thể dùng chung slot và tạo ra `409` giả.
+
+## 14/12/2026 — Kiểm tra lại nhánh `panh` trước khi demo
+
+Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `127.0.0.1:28080`. Bản build giao diện tự chọn ngày có khung giờ; trên trình duyệt đã đăng ký, đặt, xem và hủy một lịch mới. Grafana nạp dashboard `clinic-sla` với sáu panel. Cả bảy target Prometheus đều `UP`.
+
+- `pytest -q`: 58 ca đạt, không bỏ qua. Các ca tích hợp dùng PostgreSQL và Redis thật. Ca lịch bác sĩ kiểm tra quyền truy cập, phân trang, ranh giới ngày theo UTC+7 và loại email khỏi phản hồi.
+- `scripts/check_booking.py --gateway http://127.0.0.1:28080`: xác nhận quyền xem/hủy, đặt lại cùng khung giờ và hai bản ghi `SENT` qua API Notification.
+- 50 client cùng đặt một slot: 1 HTTP `201`, 49 `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED` trong PostgreSQL.
+- Locust ba pha, 40 giây, từ 1 lên 4 rồi 8 người dùng: 293 request, 0 lỗi; 34 lượt đặt và 34 lượt hủy. Đây là kiểm tra luồng tải ở mức thấp; kết quả đo điểm gãy SLO vẫn ở mục tuần 4.
