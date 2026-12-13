@@ -42,3 +42,5 @@ load/.result*.json
 load/.locust.out
 load/.locust.err
 AGENT.md
+load/.locust*.out
+load/.locust*.err

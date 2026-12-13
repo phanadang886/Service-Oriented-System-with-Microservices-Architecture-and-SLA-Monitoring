@@ -126,7 +126,9 @@ Docker Desktop mất kết nối tới Linux Engine giữa hai lượt kiểm tr
 
 Số đo lấy từ lần chạy Locust ngày 03/12/2026, kịch bản 50 → 400 người dùng, tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây; đối chiếu bằng Prometheus trên cùng cửa sổ. Ba service đều chạm trần một lõi CPU vì mỗi container chạy một tiến trình Uvicorn. Khi Auth và Catalog chậm, Booking hết timeout 2 giây của `httpx` và trả `503`, nên phần lớn 5xx của Booking là lan truyền từ service phụ thuộc, không phải lỗi ghi database. Tỷ lệ `409` chỉ 3 request, xác nhận dữ liệu thử không cạn khung giờ.
 
-Điểm gãy của **máy demo** nằm quanh 100 người dùng đồng thời. Đây chưa phải điểm gãy của thiết kế: Locust chạy chung máy với hệ thống, và chưa đo lại với 3 replica Booking. Chi tiết và cách tái hiện ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#03122026--tuần-3-bucket-hàng-đợi-dashboard-và-locust-ba-pha).
+Điểm gãy của **máy demo** nằm quanh 100 người dùng đồng thời. Đây chưa phải điểm gãy của thiết kế: Locust chạy chung máy với hệ thống. Chi tiết và cách tái hiện ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#03122026--tuần-3-bucket-hàng-đợi-dashboard-và-locust-ba-pha).
+
+Lượt đo tuần 4 chạy lại cùng kịch bản trên stack riêng với 1 và 3 replica Booking: thông lượng 103,6 so với 102,5 req/s, P95 toàn lượt 2.400 so với 2.200 ms, tỷ lệ lỗi 4,37% so với 4,29%. Thêm replica không cải thiện rõ rệt vì Auth và Catalog vẫn chạm trần một lõi CPU, còn Booking trả `503` khi chờ hai service này quá 2 giây. Chi tiết bảng và giới hạn phép đo ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#14122026--tuần-4-50-client-cùng-một-slot-và-1-với-3-replica-booking).
 
 Prometheus lấy số liệu tại `/metrics`; Grafana dùng số liệu để hiển thị độ trễ, lưu lượng, lỗi và mức sử dụng tài nguyên. Một target `UP` chỉ cho biết Prometheus lấy được metrics. Nó không chứng minh SLO đã đạt.
 
@@ -143,4 +145,4 @@ Panel độ trễ dùng ngưỡng chung 200 ms và 400 ms, tức mốc chặt nh
 
 Khi chạy Locust hoặc k6, tăng tải, giữ tải đủ lâu để đo ổn định, rồi tăng tiếp đến khi vượt ngưỡng. Ghi RPS thực tế, P95, tỷ lệ 5xx, tỷ lệ `409`, CPU/RAM, số kết nối DB và độ dài hàng đợi. Ghi cả phiên bản mã nguồn, cấu hình pool, số replica và bộ dữ liệu dùng để đo. So sánh 1 và 3 replica Booking bằng cùng kịch bản với dữ liệu tương đương. Không dùng các request `409` do slot cạn để đại diện cho tải ghi thành công.
 
-Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, lần chạy Locust ba pha và mức tải bắt đầu vi phạm SLO của từng service. Còn thiếu: ảnh dashboard tại thời điểm đo và phép so sánh 1 với 3 replica Booking dùng cùng kịch bản — cả hai thuộc tuần 4.
+Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, ảnh dashboard tại thời điểm đo, lần chạy Locust ba pha, mức tải bắt đầu vi phạm SLO của từng service, phép so sánh 1 với 3 replica Booking và phép thử 50 client cùng một slot (1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED`). Còn thiếu: lượt đo trên máy phát tải riêng để tách năng lực thiết kế khỏi giới hạn laptop.

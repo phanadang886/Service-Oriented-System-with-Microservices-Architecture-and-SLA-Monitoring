@@ -12,11 +12,12 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import threading
 from pathlib import Path
 
 from locust import HttpUser, between, task
+
+from load.accounts import account_for
 
 POOL_PATH = Path(os.getenv("LOAD_POOL", Path(__file__).with_name(".pool.json")))
 
@@ -30,6 +31,17 @@ def read_pool() -> dict:
 POOL = read_pool()
 SHARED_SLOT = os.getenv("LOAD_SHARED_SLOT_ID", "")
 _lock = threading.Lock()
+_account_lock = threading.Lock()
+_account_index = 0
+
+
+def next_account() -> dict:
+    """Hand each spawned user its own account instead of a random one."""
+    global _account_index
+    with _account_lock:
+        index = _account_index
+        _account_index += 1
+    return account_for(index, POOL["users"], strict=True)
 # One slot may hold only one CONFIRMED appointment, so the shared-slot test
 # must hand out the same slot id to every user without any client-side guard.
 
@@ -47,7 +59,7 @@ class PatientUser(HttpUser):
     account: dict | None = None
 
     def on_start(self) -> None:
-        account = POOL["users"][random.randrange(len(POOL["users"]))]
+        account = next_account()
         self.account = account
         self._free = list(account["slots"])
         response = self.client.post(

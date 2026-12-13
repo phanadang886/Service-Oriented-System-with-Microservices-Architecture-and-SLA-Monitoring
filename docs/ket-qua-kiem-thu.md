@@ -95,7 +95,7 @@ Chưa có lần chạy k6/Locust cho workload đặt lịch hoàn chỉnh. Khi c
 
 ### Lần chạy Locust ba pha
 
-Kịch bản 50 → 400 người dùng: tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây. Tổng 600 giây, 8.933 request. Dữ liệu tạo mới bằng `load/pool.py` trên các ngày 04/02/2027 trở đi, mỗi người dùng ảo có 4 khung giờ riêng và tự huỷ sau khi đặt.
+Kịch bản 50 → 400 người dùng: tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây. Tổng 600 giây, 55.343 request. Dữ liệu tạo mới bằng `load/pool.py` trên các ngày 04/02/2027 trở đi, mỗi người dùng ảo có 4 khung giờ riêng và tự huỷ sau khi đặt. Đính chính 14/12/2026: bản ghi này trước ghi 8.933 request; file `load/.result.week3.json` cộng ra 55.343 request và 2.294 lỗi, khớp 92 request/giây × 600 giây.
 
 Cổng vào dùng `infra/nginx/nginx.load.conf` (2000 r/s) thay cho cấu hình demo (50 r/s). Lý do: với 50 r/s, lượt chạy đầu tiên trả 84% lỗi `503` ngay ở 200 người dùng, toàn bộ do `limiting requests, excess: 20.200 by zone "api_limit"`. Đó là giới hạn của cổng chứ không phải năng lực service, nên không dùng để kết luận SLO.
 
@@ -155,3 +155,74 @@ docker compose up -d --no-deps api-gateway
 ```
 
 `load/pool.py` chỉ thêm khung giờ trên ngày sau ngày muộn nhất đã có, không xoá dữ liệu demo. Tài khoản tải dùng hậu tố `@load.example.com`.
+
+---
+
+## 14/12/2026 — Tuần 4: 50 client cùng một slot và 1 với 3 replica Booking
+
+**Phạm vi:** hai đầu ra còn lại của tuần 4 phần Panh. Thứ nhất, 50 tài khoản cùng đặt một khung giờ qua gateway. Thứ hai, so sánh lượt đo tải ba pha khi Booking chạy 1 replica và 3 replica, giữ nguyên mọi thứ khác.
+
+**Môi trường:** cùng máy demo (Windows 11, i5-1145G7, 8 luồng cấp cho Docker). Stack đo riêng, không dùng stack demo: Compose project `slo-week4`, cổng gateway `18080`, PostgreSQL `15432`, Prometheus `19090`, Redis `16379`. Mã nguồn commit `724e0ed` cộng thay đổi chưa commit của tuần 4 (`load/scale_bench.py`, `load/contention.py`, `load/accounts.py`). Cổng vào dùng `infra/nginx/nginx.load.conf` cho cả hai lượt.
+
+### 50 client cùng một slot
+
+Chuẩn bị 50 tài khoản bằng `load/pool.py`, chọn một khung giờ chưa có lịch `CONFIRMED`, đăng nhập tuần tự rồi gửi 50 request đặt lịch đồng thời qua Nginx. Đăng nhập chạy trước để lỗi pool Auth không bị tính thành lỗi Booking.
+
+| Hạng mục | Kết quả |
+|---|---|
+| Phản hồi | 1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN` |
+| PostgreSQL | đúng 1 dòng `CONFIRMED` cho `slot_id` |
+| Kết luận | đạt |
+
+Lệnh: `python scripts/check_slot_contention.py --users 50`. Script trả mã thoát `1` nếu có thêm một `201`, một mã `409` khác, một `503`/timeout, hoặc số dòng xác nhận khác 1.
+
+### So sánh 1 và 3 replica Booking
+
+Hai lượt dùng cùng commit, cùng kịch bản 50 → 400 người dùng (tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây), cùng cổng vào và cùng cấu hình pool. Mỗi lượt chuẩn bị bộ dữ liệu mới bằng `load/pool.py --users 400` trên ngày chưa dùng.
+
+| Chỉ số | 1 replica | 3 replica |
+|---|---|---|
+| Thông lượng (Locust) | 103,6 req/s | 102,5 req/s |
+| P95 toàn lượt | 2.400 ms | 2.200 ms |
+| Tỷ lệ lỗi | 4,37% | 4,29% |
+| 5xx Booking, đỉnh pha 3 | 50,87% | 42,75% |
+| P95 Booking pha giữ tải | 329 ms | 331 ms |
+| P95 Catalog pha giữ tải | 106 ms | 433 ms |
+| Hàng đợi Notification, đỉnh | 6 event | 10 event |
+| Event đã gửi | 10.227 | 10.793 |
+| CPU Booking, đỉnh (tổng) | 1,08 lõi | 1,37 lõi |
+| CPU Auth / Catalog, đỉnh | 1,10 / 1,04 lõi | 1,06 / 0,99 lõi |
+
+**Đọc kết quả:** thêm 2 replica Booking **không** cải thiện rõ rệt thông lượng hay tỷ lệ lỗi. Cả hai lượt vẫn chạm trần một lõi ở Auth và Catalog, và Booking trả `503` khi gọi hai service này quá 2 giây. Nghĩa là nút thắt nằm ở service phụ thuộc và CPU của máy đo, không ở số replica Booking. Chênh lệch P95 Catalog giữa hai lượt (106 ms so với 433 ms) lớn hơn mức cải thiện của Booking, nên không được quy cho việc scale; đó là dao động của máy chạy đồng thời Locust và toàn bộ stack.
+
+**Giới hạn:** cả hai lượt chạy trên cùng laptop với Locust, Prometheus, PostgreSQL và 12 container. Kết quả chỉ so sánh được **trong điều kiện này**; muốn kết luận về thiết kế phải đo lại với máy phát tải riêng.
+
+### Cách tái hiện
+
+```powershell
+# Stack đo riêng (cổng khác stack demo), ảnh service dùng lại từ stack demo
+Copy-Item .env .env.week4   # rồi đổi GATEWAY_PORT=18080, POSTGRES_PORT=15432,
+                            # REDIS_PORT=16379, PROMETHEUS_PORT=19090, GRAFANA_PORT=13000, FRONTEND_PORT=13001
+$env:PYTHONIOENCODING='utf-8'
+docker compose --env-file .env.week4 -p slo-week4 -f docker-compose.yml -f load/docker-compose.load.yml up -d --no-build --wait
+python scripts/seed.py --reset            # với DB URL trỏ tới cổng 15432
+python load/pool.py --users 50 --out load/.pool-contention.json --prefix contention
+python scripts/check_slot_contention.py --users 50 --gateway http://127.0.0.1:18080
+
+# Lượt đo tải
+python load/pool.py --users 400 --out load/.pool.json --prefix scalerun1
+python -m locust -f load/locustfile.py --host http://127.0.0.1:18080 --web-port 18089 --web-host 127.0.0.1
+python load/run_phases.py --locust-url http://127.0.0.1:18089 --peak-users 400 --out load/.result.scale1.json
+$env:PROMETHEUS_URL='http://127.0.0.1:19090/api/v1/'
+python load/prom_report.py load/.result.scale1.json
+
+# Lượt 3 replica
+python load/scale_bench.py --project slo-week4 --replicas 3
+python load/pool.py --users 400 --out load/.pool3.json --prefix scalerun3
+$env:LOAD_POOL='load/.pool3.json'    # khởi động lại Locust để đọc pool mới
+python load/run_phases.py --locust-url http://127.0.0.1:18089 --peak-users 400 --out load/.result.scale3.json
+python load/prom_report.py load/.result.scale3.json
+python load/scale_bench.py --project slo-week4 --replicas 1
+```
+
+`load/accounts.py` gán mỗi user ảo một tài khoản riêng. Trước đây user ảo chọn tài khoản ngẫu nhiên nên hai user có thể dùng chung slot và tạo ra `409` giả.
