@@ -97,10 +97,11 @@ export async function fetchDoctors({ department_id, q, page = 1, limit = 20 } = 
   return await apiRequest(`/catalog/doctors?${params.toString()}`);
 }
 
-export async function fetchDoctorSlots(doctor_id, date = '') {
-  const params = new URLSearchParams({ page: 1, limit: 100 });
+export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false, signal } = {}) {
+  const params = new URLSearchParams({ page: 1, limit: upcoming ? 1 : 100 });
   if (date) params.append('date', date);
-  return await apiRequest(`/catalog/doctors/${doctor_id}/slots?${params.toString()}`);
+  if (upcoming) params.append('upcoming', 'true');
+  return await apiRequest(`/catalog/doctors/${doctor_id}/slots?${params.toString()}`, { signal });
 }
 
 // ---------------------------------------------

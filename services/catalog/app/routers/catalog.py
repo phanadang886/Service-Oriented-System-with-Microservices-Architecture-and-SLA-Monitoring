@@ -183,6 +183,7 @@ async def create_doctor(
 async def list_doctor_slots(
     doctor_id: str,
     slot_date: date | None = Query(None, alias="date", description="Lọc theo ngày khám (YYYY-MM-DD)"),
+    upcoming: bool = Query(False, description="Chỉ lấy khung giờ tương lai mà bác sĩ mở"),
     page: int = Query(1, ge=1, description="Số trang"),
     limit: int = Query(50, ge=1, le=100, description="Số lượng mỗi trang"),
     db: AsyncSession = Depends(get_db)
@@ -198,11 +199,14 @@ async def list_doctor_slots(
         )
 
     cache_key = f"catalog:slots:{doctor_id}:{slot_date or 'all'}:{page}:{limit}"
-    cached = await get_cache(cache_key)
-    if cached:
-        return cached
+    if not upcoming:
+        cached = await get_cache(cache_key)
+        if cached:
+            return cached
 
     filters = [TimeSlot.doctor_id == doctor_id]
+    if upcoming:
+        filters.extend([TimeSlot.start_time > datetime.now(timezone.utc), TimeSlot.is_available.is_(True)])
     if slot_date:
         start_of_day = datetime.combine(slot_date, time.min, tzinfo=timezone.utc)
         end_of_day = datetime.combine(slot_date, time.max, tzinfo=timezone.utc)
@@ -222,7 +226,8 @@ async def list_doctor_slots(
         "limit": limit
     }
 
-    await set_cache(cache_key, result)
+    if not upcoming:
+        await set_cache(cache_key, result)
     return result
 
 
