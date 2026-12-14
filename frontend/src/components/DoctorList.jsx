@@ -214,9 +214,9 @@ export default function DoctorList({ onSelectDoctor }) {
                         <button
                           className="btn btn--primary btn--sm"
                           onClick={() => onSelectDoctor(doctor)}
-                          aria-label={`Chọn khung giờ khám với ${doctor.full_name}`}
+                          aria-label={`Đặt lịch khám với ${doctor.full_name}`}
                         >
-                          Chọn lịch
+                          Đặt lịch khám
                         </button>
                       </td>
                     </tr>
