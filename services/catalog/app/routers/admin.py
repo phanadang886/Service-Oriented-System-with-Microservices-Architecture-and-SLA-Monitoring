@@ -56,6 +56,20 @@ async def create_patient_request(body: PatientRequestCreate, user: Patient, db: 
     return request_view(item)
 
 
+@router.get("/patient-requests", response_model=PaginationResponse[PatientRequestView])
+async def list_my_patient_requests(
+    user: Patient,
+    db: DB,
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=100),
+):
+    filters = [PatientRequest.patient_id == user.id, PatientRequest.consultation_type == "NORMAL"]
+    query = select(PatientRequest).where(*filters).order_by(PatientRequest.created_at.desc(), PatientRequest.id)
+    rows = (await db.execute(query.offset((page - 1) * limit).limit(limit))).scalars().all()
+    total = await db.scalar(select(func.count()).select_from(PatientRequest).where(*filters))
+    return PaginationResponse(items=[request_view(item) for item in rows], total=total or 0, page=page, limit=limit)
+
+
 @router.get("/admin/requests", response_model=PaginationResponse[PatientRequestView])
 async def list_patient_requests(
     request: Request,

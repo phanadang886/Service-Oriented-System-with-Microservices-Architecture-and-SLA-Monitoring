@@ -175,6 +175,10 @@ export function createPatientRequest(request) {
   });
 }
 
+export function fetchMyPatientRequests({ page = 1, limit = 20, signal } = {}) {
+  return apiRequest(`/catalog/patient-requests?page=${page}&limit=${limit}`, { signal });
+}
+
 export function fetchAdminPatientRequests({ page = 1, limit = 50, status, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   if (status) params.set('status', status);

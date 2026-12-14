@@ -11,7 +11,7 @@ import RatingDialog from './components/RatingDialog';
 import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
-import { createPatientRequest, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
+import { createPatientRequest, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import { Notice, appointmentCode } from './components/shared';
 import './styles.css';
 
@@ -173,6 +173,34 @@ function AppointmentFlow({ user, profiles, onBack, onComplete, onManageProfiles 
   </div>;
 }
 
+function requestDateLabel(value) {
+  if (!value) return 'Ngày hẹn đang cập nhật';
+  return new Date(`${value}T00:00:00+07:00`).toLocaleDateString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
+}
+
+function UpcomingCard({ item, onOpen }) {
+  if (item.kind === 'PATIENT_REQUEST') {
+    return (
+      <div className="upcoming-card upcoming-card--request">
+        <span className="upcoming-card__date">{requestDateLabel(item.preferred_date)}</span>
+        <strong>{item.status === 'ASSIGNED' ? 'Yêu cầu đã phân công' : 'Đang chờ phân công'}</strong>
+        <span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || 'Chưa phân công'}</span>
+        {item.department_name && <span className="upcoming-card__department">Chuyên khoa: {item.department_name}</span>}
+        <span>Mã yêu cầu: {String(item.id).slice(0, 8).toUpperCase()}</span>
+      </div>
+    );
+  }
+  return (
+    <button className="upcoming-card" key={item.id} onClick={onOpen}>
+      <span className="upcoming-card__date">{new Date(item.slot.start_time).toLocaleString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+      <strong>Lịch khám đã xác nhận</strong>
+      <span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || 'Đang cập nhật'}</span>
+      {item.department_name && <span className="upcoming-card__department">Chuyên khoa: {item.department_name}</span>}
+      <span>Mã lịch: {String(item.id).slice(0, 8).toUpperCase()}</span>
+    </button>
+  );
+}
+
 function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfile, onOpenAuth, bookingSuccess }) {
   const [appointments, setAppointments] = useState([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(false);
@@ -180,29 +208,53 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
   useEffect(() => {
     if (!user) { setAppointments([]); return undefined; }
     let cancelled = false;
-    setAppointmentsLoading(true);
-    fetchMyAppointments({ page: 1, limit: 20 })
-      .then(async data => {
-        if (cancelled) return;
+    const load = async (silent = false) => {
+      if (!silent) setAppointmentsLoading(true);
+      try {
+        const [appointmentData, requestData] = await Promise.all([
+          fetchMyAppointments({ page: 1, limit: 20 }),
+          fetchMyPatientRequests({ page: 1, limit: 20 }),
+        ]);
         const now = Date.now();
-        const upcoming = (data.items || []).filter(item => item.status === 'CONFIRMED' && item.slot?.start_time && new Date(item.slot.start_time).getTime() > now);
-        const cards = await Promise.all(upcoming.slice(0, 3).map(async item => {
-          if (item.doctor_name || !item.doctor_id) return item;
+        const confirmed = (appointmentData.items || []).filter(item => item.status === 'CONFIRMED' && item.slot?.start_time && new Date(item.slot.start_time).getTime() > now);
+        const confirmedCards = await Promise.all(confirmed.map(async item => {
+          if (item.doctor_name || !item.doctor_id) return { ...item, kind: 'APPOINTMENT' };
           try {
             const doctor = await fetchDoctorProfile(item.doctor_id);
-            return { ...item, doctor_name: doctor.full_name, department_name: doctor.department?.name };
+            return { ...item, kind: 'APPOINTMENT', doctor_name: doctor.full_name, department_name: doctor.department?.name };
           } catch {
-            return item;
+            return { ...item, kind: 'APPOINTMENT' };
           }
         }));
+        const requestCards = (requestData.items || [])
+          .filter(item => !item.preferred_date || new Date(`${item.preferred_date}T23:59:59+07:00`).getTime() >= now)
+          .map(item => ({ ...item, kind: 'PATIENT_REQUEST' }));
+        const cards = [...confirmedCards, ...requestCards]
+          .sort((a, b) => {
+            const aDate = a.kind === 'PATIENT_REQUEST' ? a.preferred_date ? new Date(`${a.preferred_date}T23:59:59+07:00`).getTime() : Number.MAX_SAFE_INTEGER : new Date(a.slot.start_time).getTime();
+            const bDate = b.kind === 'PATIENT_REQUEST' ? b.preferred_date ? new Date(`${b.preferred_date}T23:59:59+07:00`).getTime() : Number.MAX_SAFE_INTEGER : new Date(b.slot.start_time).getTime();
+            return aDate - bDate;
+          })
+          .slice(0, 3);
         if (!cancelled) setAppointments(cards);
-      })
-      .catch(() => { if (!cancelled) setAppointments([]); })
-      .finally(() => { if (!cancelled) setAppointmentsLoading(false); });
-    return () => { cancelled = true; };
-  }, [user]);
-
-  const dateLabel = value => new Date(value).toLocaleString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+      } catch {
+        if (!cancelled) setAppointments([]);
+      } finally {
+        if (!cancelled) setAppointmentsLoading(false);
+      }
+    };
+    load();
+    const timer = window.setInterval(() => load(true), 10000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') load(true);
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [user, bookingSuccess?.id]);
   return (
     <div className="home-dashboard">
       {bookingSuccess && <div className="shell"><Notice tone="ok" title="Đã gửi yêu cầu khám">Mã yêu cầu {appointmentCode(bookingSuccess.id)}. Bệnh viện đã tiếp nhận và sẽ phân công bác sĩ cho bạn.</Notice></div>}
@@ -230,7 +282,7 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
 
       <section className="home-section shell home-appointments">
         <div className="home-section__head"><div><p className="home-kicker">THEO DÕI LỊCH KHÁM</p><h2>Lịch hẹn sắp tới</h2></div><button className="home-link" onClick={onAppointments}>Xem tất cả →</button></div>
-        {!user ? <button className="appointment-empty" onClick={onOpenAuth}><span className="appointment-empty__icon">◉</span><strong>Đăng nhập để xem lịch hẹn</strong><span>Lịch khám của bạn sẽ được hiển thị tại đây</span></button> : appointmentsLoading ? <div className="appointment-empty"><span className="appointment-empty__icon">…</span><strong>Đang tải lịch hẹn</strong></div> : appointments.length === 0 ? <button className="appointment-empty" onClick={onBook}><span className="appointment-empty__icon">▣</span><strong>Chưa có lịch hẹn sắp tới</strong><span>Đặt lịch ngay để được chăm sóc tốt nhất</span></button> : <div className="upcoming-list">{appointments.map(item => <button className="upcoming-card" key={item.id} onClick={onAppointments}><span className="upcoming-card__date">{dateLabel(item.slot.start_time)}</span><strong>Lịch khám đã xác nhận</strong><span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || 'Đang cập nhật'}</span>{item.department_name && <span className="upcoming-card__department">Chuyên khoa: {item.department_name}</span>}<span>Mã lịch: {String(item.id).slice(0, 8).toUpperCase()}</span></button>)}</div>}
+        {!user ? <button className="appointment-empty" onClick={onOpenAuth}><span className="appointment-empty__icon">◉</span><strong>Đăng nhập để xem lịch hẹn</strong><span>Lịch khám của bạn sẽ được hiển thị tại đây</span></button> : appointmentsLoading ? <div className="appointment-empty"><span className="appointment-empty__icon">…</span><strong>Đang tải lịch hẹn</strong></div> : appointments.length === 0 ? <button className="appointment-empty" onClick={onBook}><span className="appointment-empty__icon">▣</span><strong>Chưa có lịch hẹn sắp tới</strong><span>Đặt lịch ngay để được chăm sóc tốt nhất</span></button> : <div className="upcoming-list">{appointments.map(item => <UpcomingCard key={item.id} item={item} onOpen={onAppointments} />)}</div>}
       </section>
     </div>
   );
