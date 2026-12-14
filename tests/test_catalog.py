@@ -1,13 +1,15 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
+from uuid import uuid4
 import pytest
 import pytest_asyncio
-from httpx import AsyncClient, ASGITransport
+from httpx import AsyncClient, ASGITransport, MockTransport, Response
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.pool import StaticPool
 
 from services.catalog.app.main import app
 from services.catalog.app.database import Base, get_db
+from services.catalog.app.models import Branch, DEFAULT_BRANCH_ID, Department, Doctor, TimeSlot
 from services.auth.app.security import create_access_token
 import services.catalog.app.redis_client as catalog_redis
 
@@ -34,10 +36,122 @@ async def override_get_db():
 app.dependency_overrides[get_db] = override_get_db
 
 
+@pytest.mark.asyncio
+async def test_branches_are_public_and_admin_can_assign_and_filter_slots(monkeypatch):
+    admin_id = str(uuid4())
+    token, _ = create_access_token(admin_id, "ADMIN", "admin@example.com")
+    headers = {"Authorization": f"Bearer {token}"}
+    async with TestingSessionLocal.begin() as db:
+        department = Department(name="Branches test")
+        db.add(department)
+        await db.flush()
+        doctor = Doctor(department_id=department.id, full_name="Branches doctor")
+        db.add(doctor)
+        await db.flush()
+    roles = iter(["PATIENT", "ADMIN", "ADMIN"])
+    def auth_me(request):
+        assert request.url.path == "/api/auth/me"
+        assert request.headers["Authorization"] == headers["Authorization"]
+        return Response(200, json={"id": admin_id, "role": next(roles)})
+
+    async with (AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+                AsyncClient(transport=MockTransport(auth_me)) as auth):
+        monkeypatch.setattr(app.state, "auth_http", auth, raising=False)
+        path = "/api/catalog/branches"
+        assert (await client.post(path, json={"name": "Branch A"})).status_code == 401
+        assert (await client.post(path, headers=headers, json={"name": "Branch A"})).status_code == 403
+        branches = []
+        for name in ("Branch A", "Branch B"):
+            result = await client.post(path, headers=headers, json={"name": name})
+            assert result.status_code == 201, result.text
+            branches.append(result.json())
+        assert {row["name"] for row in (await client.get(path)).json()["items"]} >= {"Branch A", "Branch B"}
+        start = datetime.now(timezone.utc) + timedelta(days=2)
+        url = f"/api/catalog/doctors/{doctor.id}/slots"
+        for index, branch in enumerate(branches):
+            begin = start + timedelta(hours=index)
+            slot = await client.post(url, headers=headers, json={
+                "branch_id": branch["id"], "start_time": begin.isoformat(),
+                "end_time": (begin + timedelta(minutes=30)).isoformat(),
+            })
+            assert slot.status_code == 201, slot.text
+        same = await client.get(url, params={"branch_id": branches[1]["id"], "upcoming": True})
+        assert same.json()["total"] == 1, same.text
+        assert same.json()["items"][0]["branch"]["name"] == "Branch B"
+
+
+@pytest.mark.asyncio
+async def test_public_profile_and_private_doctor_questions(monkeypatch):
+    linked_user, unrelated_user, patient_id, other_patient_id = [str(uuid4()) for _ in range(4)]
+
+    def bearer(user_id, role):
+        token, _ = create_access_token(user_id, role, "demo@example.com", profile_complete=True)
+        return {"Authorization": f"Bearer {token}"}
+
+    async with TestingSessionLocal.begin() as db:
+        dept = Department(name="Khoa Nội", description="Khám nội khoa")
+        db.add(dept)
+        await db.flush()
+        linked = Doctor(department_id=dept.id, user_id=linked_user, full_name="Bác sĩ demo", price=300000)
+        unlinked = Doctor(department_id=dept.id, full_name="Bác sĩ chưa liên kết", price=200000)
+        stale = Doctor(department_id=dept.id, user_id=patient_id, full_name="Hồ sơ liên kết sai", price=200000)
+        db.add_all([linked, unlinked, stale])
+        await db.flush()
+
+    patient = bearer(patient_id, "PATIENT")
+    doctor = bearer(linked_user, "DOCTOR")
+    unrelated = bearer(unrelated_user, "DOCTOR")
+    other_patient = bearer(other_patient_id, "PATIENT")
+    def auth_accounts(request):
+        import json
+        return Response(200, json={"ids": [identifier for identifier in json.loads(request.content)["ids"] if identifier == linked_user]})
+
+    async with (AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+                AsyncClient(transport=MockTransport(auth_accounts)) as auth):
+        monkeypatch.setattr(app.state, "auth_http", auth, raising=False)
+        detail = await client.get(f"/api/catalog/doctors/{linked.id}")
+        assert detail.status_code == 200
+        assert detail.json()["accepts_questions"] is True
+        assert detail.json()["department_description"] == "Khám nội khoa"
+        assert linked_user not in detail.text
+        assert (await client.get(f"/api/catalog/doctors/{uuid4()}")).status_code == 404
+        assert (await client.get(f"/api/catalog/doctors/{stale.id}")).json()["accepts_questions"] is False
+        listing = await client.get("/api/catalog/doctors?accepts_questions=true")
+        assert [row["id"] for row in listing.json()["items"]] == [linked.id]
+
+        path = "/api/catalog/questions"
+        body = {"id": str(uuid4()), "doctor_id": linked.id, "question": "Cần mang giấy tờ gì?"}
+        assert (await client.get(path)).status_code == 401
+        assert (await client.get(path)).headers.get("cache-control") == "no-store"
+        assert (await client.post(path, headers=doctor, json=body)).status_code == 403
+        assert (await client.post(path, headers=patient, json={**body, "doctor_id": unlinked.id})).status_code == 409
+        assert (await client.post(path, headers=patient, json={**body, "doctor_id": stale.id})).status_code == 409
+        assert (await client.post(path, headers=patient, json={**body, "question": "   "})).status_code == 422
+        created = await client.post(path, headers=patient, json=body)
+        assert created.status_code == 201, created.text
+        assert created.headers.get("cache-control") == "no-store"
+        assert (await client.post(path, headers=patient, json=body)).json()["id"] == body["id"]
+        assert (await client.post(path, headers=patient, json={**body, "question": "Nội dung đã thay đổi"})).status_code == 409
+        assert (await client.get(path, headers=unrelated)).json()["items"] == []
+        assert (await client.get(path, headers=other_patient)).json()["items"] == []
+        assert (await client.get(path, headers=doctor)).json()["total"] == 1
+        assert (await client.get(path, headers=doctor, params={"page": 2, "limit": 1})).json()["items"] == []
+        reply = f"{path}/{body['id']}/answer"
+        assert (await client.put(reply, headers=patient, json={"answer": "Không có quyền"})).status_code == 403
+        assert (await client.put(reply, headers=unrelated, json={"answer": "Không có quyền"})).status_code == 404
+        result = await client.put(reply, headers=doctor, json={"answer": "Mang mã lịch hẹn."})
+        assert result.status_code == 200
+        assert (await client.put(reply, headers=doctor, json={"answer": "Đổi câu trả lời"})).status_code == 409
+        inbox = (await client.get(path, headers=patient)).json()["items"]
+        assert inbox[0]["answer"] == "Mang mã lịch hẹn."
+        assert "patient_id" not in inbox[0] and "doctor_user_id" not in inbox[0]
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def setup_db():
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.execute(Branch.__table__.insert().values(id=DEFAULT_BRANCH_ID, name="Chi nhánh chính"))
     yield
     async with test_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
@@ -225,6 +339,20 @@ async def test_time_slots_and_overlap_rejection():
         slots_list = await client.get(f"/api/catalog/doctors/{doc_id}/slots")
         assert slots_list.status_code == 200
         assert slots_list.json()["total"] == 1
+
+        # Use the earliest selectable future slot to initialize the booking dialog.
+        async with TestingSessionLocal() as session:
+            past = datetime.now(timezone.utc) - timedelta(days=1)
+            blocked = start1 - timedelta(hours=1)
+            session.add_all([
+                TimeSlot(doctor_id=doc_id, start_time=past, end_time=past + timedelta(minutes=30), is_available=True),
+                TimeSlot(doctor_id=doc_id, start_time=blocked, end_time=blocked + timedelta(minutes=30), is_available=False),
+            ])
+            await session.commit()
+        upcoming = await client.get(f"/api/catalog/doctors/{doc_id}/slots?upcoming=true&limit=1")
+        assert upcoming.status_code == 200
+        assert upcoming.json()["total"] == 1
+        assert upcoming.json()["items"][0]["id"] == slot1_data["id"]
 
 
 # -------------------------------------------------------------

@@ -4,16 +4,16 @@
 
 Hệ thống cho phép bệnh nhân xem danh mục bác sĩ, chọn khung giờ, đặt và hủy lịch khám. Bài toán chính là bảo đảm một khung giờ chỉ có tối đa một lịch đã xác nhận, kể cả khi nhiều người đặt đồng thời. Phần giám sát xác định hệ thống đáp ứng mục tiêu chất lượng đến mức tải nào và đánh giá phương án mở rộng.
 
-Phạm vi đề bài gồm tối thiểu bốn microservice, API Gateway, xác thực OAuth2/JWT, đóng gói Docker, SLO theo từng service, giám sát Prometheus/Grafana và kiểm thử tải bằng k6 hoặc Locust. Phần xác thực đã kiểm chứng trong dự án là đăng nhập phát JWT và dùng JWT Bearer. Phần tải và điểm vi phạm SLO sẽ được điền bằng số liệu thực nghiệm.
+Phạm vi đề bài gồm tối thiểu bốn microservice, API Gateway, xác thực OAuth2/JWT, đóng gói Docker, SLO theo từng service, giám sát Prometheus/Grafana và kiểm thử tải bằng k6 hoặc Locust. Phần xác thực đã kiểm chứng trong dự án là đăng nhập phát JWT và dùng JWT Bearer. Xem mục 5 để biết số đo tải, điểm vi phạm SLO và giới hạn phép đo.
 
 ## 2. Kiến trúc và dữ liệu
 
 | Thành phần | Trách nhiệm | Dữ liệu sở hữu |
 |---|---|---|
-| Auth | Đăng ký, đăng nhập, phát JWT và trả thông tin người gọi | `auth_db`: `users` |
-| Catalog | Danh mục khoa, bác sĩ, khung giờ; cache kết quả đọc trong Redis | `catalog_db`: `departments`, `doctors`, `time_slots` |
-| Booking | Xác nhận, xem và hủy lịch; phát sự kiện | `booking_db`: `appointments`, `booking_outbox` |
-| Notification | Theo thiết kế: đọc stream, xử lý và ghi thông báo | `notification_db`: schema nghiệp vụ và consumer thuộc mốc tích hợp của nhóm |
+| Auth | Đăng ký, đăng nhập, phát JWT, quản lý hồ sơ và phân công lễ tân | `auth_db`: `users` |
+| Catalog | Quản lý chi nhánh, khoa, bác sĩ, khung giờ và hỏi đáp; cache dữ liệu danh mục trong Redis | `catalog_db`: `branches`, `departments`, `doctors`, `time_slots`, `doctor_questions` |
+| Booking | Xác nhận, xem, hủy và tiếp đón lịch hẹn; đánh giá và phát sự kiện | `booking_db`: `appointments`, `appointment_ratings`, `booking_outbox` |
+| Notification | Đọc Redis Streams, ghi thông báo và lưu sự kiện không xử lý được | `notification_db`: `notifications`, `dead_letter_events` |
 
 Nginx chuyển tiếp API công khai. Booking gọi Catalog qua mạng Docker để xác minh `doctor_id` và `slot_id`. Booking gọi Auth `/api/auth/me` để lấy tên và email người đặt. Booking không truy cập cơ sở dữ liệu của hai service này. Các cuộc gọi dùng chung `X-Request-ID` để đối chiếu log.
 
@@ -107,25 +107,48 @@ docker compose -p slo-week2-check port postgres 5432
 Nạp dữ liệu vào volume thử bằng script seed. Trong phiên chạy seed, đổi host và port của `AUTH_DB_URL`, `CATALOG_DB_URL` và `BOOKING_DB_URL` sang `127.0.0.1:15432`, giữ nguyên tên DB và thông tin xác thực. Dùng `ALEMBIC_DB_HOST=127.0.0.1` và `REDIS_URL=redis://127.0.0.1:16379/0` cho tiến trình seed trên host; giữ cấu hình mạng nội bộ của Compose khi khởi động container.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/check_booking.py
+.\.venv\Scripts\python.exe scripts/check_booking.py --gateway http://127.0.0.1:18080
 docker compose -p slo-week2-check logs auth-service catalog-service booking-service
 ```
 
-Script tạo tài khoản và lịch thử, kiểm tra tranh chấp, quyền hủy và các event. Đối chiếu mã request in ra với log. Phép thử SIGTERM và pool dùng khóa bảng chủ động trên DB thử; không chạy phép thử khóa trên DB chính.
+Script tạo tài khoản và lịch thử, kiểm tra tranh chấp, quyền hủy và hai bản ghi `SENT` qua API Notification. Worker xóa event khỏi Redis sau khi xác nhận, nên đọc bản ghi đã lưu để tránh bỏ sót event đã xử lý. Đối chiếu mã request in ra với log. Phép thử SIGTERM và pool dùng khóa bảng chủ động trên DB thử; không chạy phép thử khóa trên DB chính.
 
 Docker Desktop mất kết nối tới Linux Engine giữa hai lượt kiểm tra. Sau khi khởi động lại Docker Desktop, phép thử HTTP/Redis chạy lại thành công; các số đo Redis gián đoạn, SIGTERM và pool được lấy sau khi Engine hoạt động lại.
 
 ## 5. SLO và phương pháp đo tải
 
-| Service | Mục tiêu thiết kế | Kết quả dưới tải |
+| Service | Mục tiêu thiết kế | Kết quả dưới tải (50 → 400 người dùng) |
 |---|---|---|
-| Auth | Thành công ≥ 99,5%; P95 < 150 ms | Chưa đo |
-| Catalog | P95 < 80 ms | Chưa đo |
-| Booking | P95 < 200 ms; 5xx < 1% | Chưa đo |
-| Notification | P95 < 400 ms; xử lý trong 30 giây từ lúc đặt | Chưa đo |
+| Auth | Thành công ≥ 99,5%; P95 < 150 ms | Đạt ở pha giữ tải (P95 49 ms, 0% lỗi). Vượt khi cold start và khi tải vượt ~100 người dùng (P95 1,8–2,0 giây). |
+| Catalog | P95 < 80 ms | Đạt tới giây 340 (P95 48–66 ms). Vi phạm từ giây 360, đạt 279 ms ở cuối lượt. |
+| Booking | P95 < 200 ms; 5xx < 1% | Đạt tới giây 340. Vi phạm từ giây 360; ở đỉnh P95 2.000 ms và 5xx 51%, toàn bộ là `503 DEPENDENCY_UNAVAILABLE`. |
+| Notification | P95 < 400 ms; xử lý trong 30 giây từ lúc đặt | Trong pha giữ tải độ mới P95 là 0,9–4 giây, đạt. Vượt 30 giây ở hai đầu lượt khi hàng đợi còn event cũ hoặc đang tích (đỉnh 194 event). |
+
+Số đo lấy từ lần chạy Locust ngày 03/12/2026, kịch bản 50 → 400 người dùng, tăng 120 giây, giữ 300 giây, tăng tiếp 180 giây; đối chiếu bằng Prometheus trên cùng cửa sổ. Ba service đều chạm trần một lõi CPU vì mỗi container chạy một tiến trình Uvicorn. Khi Auth và Catalog chậm, Booking hết timeout 2 giây của `httpx` và trả `503`, nên phần lớn 5xx của Booking là lan truyền từ service phụ thuộc, không phải lỗi ghi database. Tỷ lệ `409` chỉ 3 request, xác nhận dữ liệu thử không cạn khung giờ.
+
+Điểm gãy của **máy demo** nằm quanh 100 người dùng đồng thời. Đây chưa phải điểm gãy của thiết kế: Locust chạy chung máy với hệ thống. Chi tiết và cách tái hiện ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#03122026--tuần-3-bucket-hàng-đợi-dashboard-và-locust-ba-pha).
+
+Lượt đo tuần 4 chạy lại cùng kịch bản trên stack riêng với 1 và 3 replica Booking: thông lượng 103,6 so với 102,5 req/s, P95 toàn lượt 2.400 so với 2.200 ms, tỷ lệ lỗi 4,37% so với 4,29%. Thêm replica không cải thiện rõ rệt vì Auth và Catalog vẫn chạm trần một lõi CPU, còn Booking trả `503` khi chờ hai service này quá 2 giây. Chi tiết bảng và giới hạn phép đo ở [nhật ký kiểm thử](ket-qua-kiem-thu.md#14122026--tuần-4-50-client-cùng-một-slot-và-1-với-3-replica-booking).
 
 Prometheus lấy số liệu tại `/metrics`; Grafana dùng số liệu để hiển thị độ trễ, lưu lượng, lỗi và mức sử dụng tài nguyên. Một target `UP` chỉ cho biết Prometheus lấy được metrics. Nó không chứng minh SLO đã đạt.
 
+Dashboard `clinic-sla` (uid `clinic-sla`) đặt cùng ngưỡng với bảng trên, nên màu vàng/đỏ trên biểu đồ là vi phạm SLO chứ không phải ngưỡng tuỳ chọn:
+
+| Panel | Chỉ số | Vàng | Đỏ |
+|---|---|---|---|
+| Độ trễ HTTP | P95 theo `job` | 200 ms | 400 ms |
+| Tỷ lệ lỗi 5xx | 5xx / tổng request | 0,5% | 1% |
+| Hàng đợi và xử lý thông báo | `redis_queue_length` | 10 event | 50 event |
+| Độ mới thông báo P95 | `notification_freshness_seconds` P95 | 10 giây | 30 giây |
+
+Panel độ trễ dùng ngưỡng chung 200 ms và 400 ms, tức mốc chặt nhất của Booking và Notification. Muốn đọc đúng SLO riêng của Auth (150 ms) và Catalog (80 ms) thì xem đường P95 của từng `job` trong panel, không đọc màu.
+
 Khi chạy Locust hoặc k6, tăng tải, giữ tải đủ lâu để đo ổn định, rồi tăng tiếp đến khi vượt ngưỡng. Ghi RPS thực tế, P95, tỷ lệ 5xx, tỷ lệ `409`, CPU/RAM, số kết nối DB và độ dài hàng đợi. Ghi cả phiên bản mã nguồn, cấu hình pool, số replica và bộ dữ liệu dùng để đo. So sánh 1 và 3 replica Booking bằng cùng kịch bản với dữ liệu tương đương. Không dùng các request `409` do slot cạn để đại diện cho tải ghi thành công.
 
-Các bằng chứng cần bổ sung: Notification nhận và xử lý event, kết quả dashboard Grafana, phép thử tải Locust hoặc k6 và mức tải bắt đầu vi phạm SLO.
+Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, ảnh dashboard tại thời điểm đo, lần chạy Locust ba pha, mức tải bắt đầu vi phạm SLO của từng service, phép so sánh 1 với 3 replica Booking và phép thử 50 client cùng một slot (1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED`). Còn thiếu: lượt đo trên máy phát tải riêng để tách năng lực thiết kế khỏi giới hạn laptop.
+
+## 6. Hồ sơ và tiếp đón theo chi nhánh
+
+Auth sở hữu hồ sơ cá nhân. JWT của bệnh nhân và bác sĩ phải có `profile_complete: true` mới gọi được các API như đặt lịch, hỏi đáp và đánh giá. Lễ tân và quản trị được miễn bước hoàn tất hồ sơ. Booking xác minh chi nhánh của lễ tân qua Auth; lịch đã tiếp đón vẫn giữ suất khám và không thể bị hủy.
+
+[Nhật ký kiểm thử](ket-qua-kiem-thu.md#14122026--hồ-sơ-bắt-buộc-sau-đăng-ký) ghi nhận 73 ca backend đạt trên stack Docker riêng. Đây là kết quả kiểm thử chức năng. Billing, Clinical và Laboratory vẫn nằm trong [kế hoạch mở rộng](superpowers/plans/2026-12-14-clinic-workflow.md).

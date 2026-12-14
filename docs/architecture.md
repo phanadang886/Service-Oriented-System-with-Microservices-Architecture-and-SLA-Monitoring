@@ -97,6 +97,15 @@ Mỗi service một database riêng, không service nào truy cập database c�
 
 Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog không quyết định slot đã được đặt hay chưa: index `uniq_active_slot` trong `booking_db` bảo vệ điều đó. Booking lưu thông tin tại thời điểm đặt để xem lịch và phát event hủy. Lời gọi đồng bộ tăng độ trễ và tạo phụ thuộc lúc đặt mới; nếu Auth hoặc Catalog lỗi, Booking có thể trả `503`.
 
+### Mở rộng phòng khám theo từng chặng
+
+- Catalog sở hữu chi nhánh và khung giờ công bố trong `catalog_db`.
+- Auth sở hữu hồ sơ cá nhân và phân công chi nhánh cho lễ tân trong `auth_db`. Các API nghiệp vụ kiểm tra claim `profile_complete` đã ký. Token không mang ngày sinh, điện thoại hoặc địa chỉ.
+- PostgreSQL trong Catalog chặn khung giờ chồng lấn của cùng bác sĩ, kể cả giữa hai chi nhánh. Đây là ràng buộc riêng với chỉ mục chống đặt trùng trong Booking.
+- Booking nhận chi nhánh từ Catalog khi đặt lịch. Booking sở hữu lịch hẹn và dữ liệu tiếp đón trong `booking_db`; mỗi thao tác tiếp đón xác minh phạm vi nhân viên qua Auth. Booking vẫn bảo đảm một lịch đã xác nhận trên mỗi suất.
+- Notification tiếp tục xử lý sự kiện qua Redis. Các service trao đổi bằng API hoặc sự kiện; không truy vấn chéo DB.
+- Thiết kế đích bổ sung Billing, Clinical và Laboratory với DB riêng. Scheduling chưa tách; xem [kế hoạch mở rộng](superpowers/plans/2026-12-14-clinic-workflow.md).
+
 ---
 
 ## 4. Hàng đợi Redis
@@ -270,10 +279,12 @@ Mốc tập trung quanh 200ms vì đó là ngưỡng SLO của Booking. Mốc m�
 
 | Chỉ số | Nguồn | Ý nghĩa |
 |---|---|---|
-| `notification_events_processed_total` | Đếm trong code | Tổng event đã xử lý |
-| `notification_dead_letter_total` | Đếm trong code | Event hỏng |
-| `notification_attempts_total` | Đếm trong code | Tổng số lần thử gửi |
-| `redis_queue_length` | Query Redis | Hàng đợi có đang tích tụ không |
+| `notification_events_total{outcome}` | Counter trong `worker.py` | Kết quả cuối của mỗi lượt giao: `sent`, `duplicate`, `dead_letter` |
+| `notification_freshness_seconds` | Histogram trong `worker.py` | Thời gian từ lúc đặt lịch đến khi ghi thông báo; SLO P95 ≤ 30 giây |
+| `redis_queue_length` | Gauge, lấy mẫu 5 giây | `pending` + `lag` của consumer group `notification` |
+| `notification_dead_letter_count` | Truy vấn DB qua `/api/notification/queue-health` | Số event hỏng đã lưu trong `dead_letter_events` |
+
+`notification_events_total{outcome="dead_letter"}` là bộ đếm event hỏng trong Prometheus; số dòng dead letter thực tế đọc từ `queue-health`. Redis trả `lag = -1` khi chưa tính được, nên `redis_queue_length` kẹp từng thành phần về 0 trước khi cộng.
 
 Hàng đợi tích tụ liên tục là dấu hiệu Notification chậm hơn Booking — cần cảnh báo.
 

@@ -1,28 +1,22 @@
 import React from 'react';
 
-const ROLE_LABEL = { PATIENT: 'Bệnh nhân', DOCTOR: 'Bác sĩ', ADMIN: 'Quản trị' };
+const ROLE_LABEL = { PATIENT: 'Bệnh nhân', DOCTOR: 'Bác sĩ', ADMIN: 'Quản trị', RECEPTIONIST: 'Lễ tân' };
+const PAGES = [['doctors', 'Tìm bác sĩ'], ['prices', 'Bảng giá'], ['questions', 'Hỏi bác sĩ'],
+  ['my-appointments', 'Lịch của tôi'], ['account', 'Cá nhân']];
 
-export default function Navbar({ user, onOpenAuth, onLogout, activeTab, setActiveTab }) {
+export default function Navbar({ user, onOpenAuth, onLogout, activeTab, setActiveTab, profileRequired }) {
+  const pages = profileRequired ? [['account', 'Cá nhân']]
+    : user?.role === 'RECEPTIONIST' ? [['reception', 'Tiếp đón'], ['account', 'Cá nhân']] : PAGES;
   return (
     <header className="masthead">
       <div className="shell masthead__inner">
-        <button className="brand" onClick={() => setActiveTab('doctors')}>MedBooking</button>
+        <button className="brand" onClick={() => setActiveTab(user?.role === 'RECEPTIONIST' ? 'reception' : 'doctors')}>MedBooking</button>
 
         <nav className="tabs" aria-label="Khu vực chính">
-          <button
-            className="tab"
-            aria-current={activeTab === 'doctors' ? 'page' : undefined}
-            onClick={() => setActiveTab('doctors')}
-          >
-            Tìm bác sĩ
-          </button>
-          <button
-            className="tab"
-            aria-current={activeTab === 'my-appointments' ? 'page' : undefined}
-            onClick={() => setActiveTab('my-appointments')}
-          >
-            Lịch của tôi
-          </button>
+          {pages.map(([id, label]) => (
+            <button key={id} className="tab" aria-current={activeTab === id ? 'page' : undefined}
+              onClick={() => setActiveTab(id)}>{label}</button>
+          ))}
         </nav>
 
         <div className="account">

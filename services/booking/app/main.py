@@ -16,6 +16,8 @@ from services.booking.app.api.health import router as health_router
 from services.booking.app.database import engine, sessions
 from services.booking.app.events import relay_events
 from services.booking.app.routers.booking import router as booking_router
+from services.booking.app.routers.ratings import router as ratings_router
+from services.booking.app.routers.reception import router as reception_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
 
@@ -73,3 +75,5 @@ instrumentator.expose(app, endpoint="/metrics")
 
 app.include_router(health_router)
 app.include_router(booking_router)
+app.include_router(ratings_router)
+app.include_router(reception_router)

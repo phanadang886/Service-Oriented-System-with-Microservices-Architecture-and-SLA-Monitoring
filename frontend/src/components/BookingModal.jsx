@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { bookAppointment, fetchDoctorSlots } from '../api';
+import { bookAppointment, fetchBranches, fetchDoctorSlots } from '../api';
 import Dialog from './Dialog';
 import { Notice, appointmentCode, catalogDatesFor, clinicDateKey, formatPrice, timeLabel } from './shared';
 
@@ -12,7 +12,10 @@ const SLOT_ERRORS = {
 
 export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
   const today = clinicDateKey();
-  const [date, setDate] = useState(today);
+  const [date, setDate] = useState(null);
+  const [branchId, setBranchId] = useState('');
+  const [branches, setBranches] = useState([]);
+  const [branchError, setBranchError] = useState(false);
   const [slots, setSlots] = useState([]);
   const [selected, setSelected] = useState(null);
   const [lockedSlots, setLockedSlots] = useState({});
@@ -34,17 +37,54 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
   }, [isOpen]);
 
   useEffect(() => {
-    if (!date) return;
-    let current = true;
-    Promise.all(catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate)))
-      .then(results => {
-        if (!current) return;
+    const controller = new AbortController();
+    async function loadBranches() {
+      const items = [];
+      for (let page = 1; ; page += 1) {
+        const result = await fetchBranches(page, controller.signal);
+        items.push(...result.items);
+        if (items.length >= result.total || result.items.length === 0) break;
+      }
+      if (!controller.signal.aborted) {
+        setBranches(items);
+        setBranchError(false);
+      }
+    }
+    loadBranches().catch(() => { if (!controller.signal.aborted) setBranchError(true); });
+    return () => controller.abort();
+  }, [retry]);
+
+  useEffect(() => {
+    if (date === '') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function loadSlots() {
+      try {
+        if (date === null) {
+          const upcoming = await fetchDoctorSlots(doctor.id, '', { upcoming: true, branchId, signal });
+          if (signal.aborted) return;
+          if (upcoming.items.length) {
+            setDate(clinicDateKey(upcoming.items[0].start_time));
+          } else {
+            setLoading(false);
+          }
+          return;
+        }
+        const results = await Promise.all(
+          catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate, { branchId, signal })),
+        );
+        if (signal.aborted) return;
         setSlots(results.flatMap(data => data.items || []).filter(slot => clinicDateKey(slot.start_time) === date));
-      })
-      .catch(() => { if (current) setLoadError('Không tải được khung giờ. Ngày khám bạn chọn vẫn được giữ nguyên.'); })
-      .finally(() => { if (current) setLoading(false); });
-    return () => { current = false; };
-  }, [doctor.id, date, retry]);
+        setLoading(false);
+      } catch {
+        if (signal.aborted) return;
+        setLoadError('Không tải được khung giờ. Vui lòng thử lại.');
+        setLoading(false);
+      }
+    }
+    loadSlots();
+    return () => controller.abort();
+  }, [doctor.id, date, branchId, retry]);
 
   function reloadSlots() {
     setLoading(true);
@@ -59,6 +99,11 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
     setError(null);
     setLoadError('');
     setLoading(Boolean(value));
+  }
+
+  function findNextDate() {
+    changeDate(null);
+    reloadSlots();
   }
 
   function lockSlot(id, reason) {
@@ -88,7 +133,8 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
     try {
       const created = await bookAppointment(doctor.id, selected.id, note.trim());
       lockSlot(selected.id, 'Đã kín');
-      setSuccess({ id: created.id, date: clinicDateKey(created.slot?.start_time || selected.start_time), time: slotLabel(selected) });
+      setSuccess({ id: created.id, date: clinicDateKey(created.slot?.start_time || selected.start_time),
+        time: slotLabel(selected), branch: created.branch?.name || selected.branch?.name });
     } catch (err) {
       if (Object.hasOwn(SLOT_ERRORS, err.code)) {
         setError(SLOT_ERRORS[err.code]);
@@ -123,7 +169,7 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
       {success ? (
         <div className="dialog__body">
           <Notice tone="ok" title={`Đặt lịch thành công · Mã ${appointmentCode(success.id)}`}>
-            {displayDate(success.date)} · {success.time}. Xem lại thông tin trong mục “Lịch của tôi”.
+            {displayDate(success.date)} · {success.time}{success.branch && ` · ${success.branch}`}. Xem lại thông tin trong mục “Lịch của tôi”.
           </Notice>
           <div className="dialog__actions">
             <button className="btn btn--primary" type="button" onClick={onViewAppointments}>Xem lịch của tôi</button>
@@ -134,8 +180,17 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
           <div className="dialog__body booking-form">
             {error && <Notice tone="error" title={error.title}>{error.message}</Notice>}
             <div className="field">
+              <label className="field__label" htmlFor="booking-branch">Chi nhánh</label>
+              <select id="booking-branch" className="select" disabled={saving || !branches.length} value={branchId}
+                onChange={event => { setBranchId(event.target.value); findNextDate(); }}>
+                <option value="">Tất cả chi nhánh</option>
+                {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+              {branchError && <p className="field__hint">Không tải được bộ lọc chi nhánh. Bạn vẫn có thể chọn khung giờ.</p>}
+            </div>
+            <div className="field">
               <label className="field__label" htmlFor="booking-date">Ngày khám <span className="req">*</span></label>
-              <input id="booking-date" className="input" type="date" value={date} min={today} required
+              <input id="booking-date" className="input" type="date" value={date ?? ''} min={today} required
                 disabled={saving} onChange={event => changeDate(event.target.value)} />
               <p className="field__hint">Giờ Việt Nam (UTC+7)</p>
             </div>
@@ -150,7 +205,13 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
                   {Array.from({ length: 8 }, (_, i) => <div key={i} className="slot slot--skeleton" />)}
                 </div>
               ) : !date || !slots.length ? (
-                <p className="field__hint">{date ? 'Bác sĩ chưa mở khung giờ cho ngày này.' : 'Chọn ngày khám để xem khung giờ.'}</p>
+                <div>
+                  <p className="field__hint">{date === null ? 'Bác sĩ chưa có khung giờ sắp tới.'
+                    : date ? 'Bác sĩ chưa mở khung giờ cho ngày này.' : 'Chọn ngày khám để xem khung giờ.'}</p>
+                  {date !== null && <button type="button" className="btn btn--secondary btn--sm" onClick={findNextDate}>
+                    Tìm ngày có lịch gần nhất
+                  </button>}
+                </div>
               ) : (
                 <div className="slots" role="group" aria-labelledby="slot-label">
                   {slots.map(slot => {
@@ -161,6 +222,7 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
                       <button type="button" key={slot.id} className="slot" disabled={Boolean(locked) || saving}
                         aria-pressed={active} onClick={() => { setSelected(slot); setError(null); }}>
                         <span className="slot__time">{slotLabel(slot)}</span>
+                        {!branchId && slot.branch && <span className="slot__state">{slot.branch.name}</span>}
                         <span className="slot__state">{locked ? `${locked} · Khoá` : active ? 'Đang chọn' : 'Còn trống'}</span>
                       </button>
                     );
@@ -184,7 +246,7 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
             </div>
           </div>
           <div className="dialog__actions booking-footer">
-            <div><strong>{summary}</strong><p>Phí khám: {price}</p></div>
+            <div><strong>{summary}</strong>{selected?.branch && <p>{selected.branch.name}</p>}<p>Phí khám: {price}</p></div>
             {user ? (
               <button ref={action} className="btn btn--primary" type="submit" disabled={saving || loading || !selected || Boolean(loadError)}>
                 {saving ? 'Đang giữ chỗ…' : 'Xác nhận đặt lịch'}

@@ -22,3 +22,5 @@ class CurrentUser(BaseModel):
     id: str
     role: str
     email: str | None = None
+    profile_complete: bool = False
+    expires_at: int | None = None
