@@ -211,7 +211,9 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
           <p className="home-hero__lede">Đặt lịch khám nhanh chóng với đội ngũ bác sĩ uy tín tại bệnh viện của bạn.</p>
           <button className="home-hero__cta" onClick={onBook}>Đặt lịch khám <span>→</span></button>
         </div>
-        <div className="home-hero__visual" role="img" aria-label="Bệnh viện MedBooking" />
+        <div className="home-hero__visual">
+          <img src="/img/umc-hospital-banner.png" alt="Bệnh viện Đại học Y Dược TP. Hồ Chí Minh" />
+        </div>
       </section>
 
       <section className="home-section shell">
