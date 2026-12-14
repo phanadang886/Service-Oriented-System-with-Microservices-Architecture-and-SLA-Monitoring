@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, insert, select, update
+from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -26,6 +26,7 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
 Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
 CLINIC_TZ = timezone(timedelta(hours=7))
+REQUESTED_SLOT_CAPACITY = 3
 
 
 class AppointmentCreate(BaseModel):
@@ -36,6 +37,13 @@ class AppointmentCreate(BaseModel):
 
 class AppointmentCancel(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
+
+
+class SlotCapacity(BaseModel):
+    slot_id: UUID
+    confirmed_count: int
+    remaining: int
+    is_full: bool
 
 
 class ScheduledSlot(BaseModel):
@@ -91,6 +99,32 @@ def api_health() -> dict:
     return {"status": "ok", "service": "booking"}
 
 
+@router.get("/slots/capacity", response_model=list[SlotCapacity])
+async def slot_capacity(
+    db: DB,
+    slot_ids: list[UUID] = Query(alias="slot_id", min_length=1, max_length=100),
+) -> list[SlotCapacity]:
+    """Return remaining requested-consultation places for published slots."""
+    counts = (await db.execute(
+        select(appointments.c.slot_id, func.count().label("confirmed_count"))
+        .where(
+            appointments.c.slot_id.in_(slot_ids),
+            appointments.c.status == "CONFIRMED",
+        )
+        .group_by(appointments.c.slot_id)
+    )).all()
+    by_slot = {row.slot_id: int(row.confirmed_count) for row in counts}
+    return [
+        SlotCapacity(
+            slot_id=slot_id,
+            confirmed_count=by_slot.get(slot_id, 0),
+            remaining=max(0, REQUESTED_SLOT_CAPACITY - by_slot.get(slot_id, 0)),
+            is_full=by_slot.get(slot_id, 0) >= REQUESTED_SLOT_CAPACITY,
+        )
+        for slot_id in slot_ids
+    ]
+
+
 @router.get("/doctors/{doctor_id}/schedule", response_model=PaginationResponse[ScheduleDay])
 async def doctor_schedule(
     doctor_id: UUID, request: Request, user: Doctor, db: DB,
@@ -133,17 +167,17 @@ async def doctor_schedule(
         rows = (await db.execute(select(appointments).where(
             *confirmed, appointments.c.slot_id.in_([slot.slot_id for slot in page_slots]),
         ))).mappings()
-        by_slot = {row["slot_id"]: row for row in rows}
+        by_slot = defaultdict(list)
+        for row in rows:
+            by_slot[row["slot_id"]].append(row)
     else:
         by_slot = {}
     for slot in page_slots:
-        row = by_slot.get(slot.slot_id)
-        if row is None:  # The patient may have cancelled since the count.
-            continue
-        grouped[slot.start_time.astimezone(CLINIC_TZ).date()].append(ScheduledAppointment(
-            id=row["id"], slot=ScheduledSlot(id=slot.slot_id, start_time=slot.start_time),
-            patient_name=(row["snapshot"] or {}).get("patient_name"), note=row["note"],
-        ))
+        for row in by_slot.get(slot.slot_id, []):
+            grouped[slot.start_time.astimezone(CLINIC_TZ).date()].append(ScheduledAppointment(
+                id=row["id"], slot=ScheduledSlot(id=slot.slot_id, start_time=slot.start_time),
+                patient_name=(row["snapshot"] or {}).get("patient_name"), note=row["note"],
+            ))
     return PaginationResponse(
         items=[ScheduleDay(date=day, appointments=entries) for day, entries in grouped.items()],
         total=total, page=page, limit=limit,
@@ -156,6 +190,21 @@ async def create_appointment(body: AppointmentCreate, request: Request, user: Us
     snapshot = await booking_snapshot(request, body.doctor_id, body.slot_id)
     try:
         async with db.begin():
+            # Serialize bookings for the same slot. Counting existing rows alone
+            # would allow concurrent requests to all observe fewer than 3 seats.
+            await db.execute(text(
+                "SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0))"
+            ), {"slot_id": str(body.slot_id)})
+            confirmed_count = await db.scalar(select(func.count()).select_from(appointments).where(
+                appointments.c.slot_id == body.slot_id,
+                appointments.c.status == "CONFIRMED",
+            ))
+            if confirmed_count >= REQUESTED_SLOT_CAPACITY:
+                raise AppException(
+                    409,
+                    "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu",
+                    "SLOT_FULL",
+                )
             row = (await db.execute(insert(appointments).values(
                 id=uuid4(), patient_id=patient_id, doctor_id=body.doctor_id,
                 slot_id=body.slot_id, status="CONFIRMED", note=body.note, snapshot=snapshot,
@@ -171,7 +220,9 @@ async def create_appointment(body: AppointmentCreate, request: Request, user: Us
             getattr(original, "diag", None), "constraint_name", None,
         )
         if constraint == "uniq_active_slot":
-            raise AppException(409, "Khung giờ này đã có người đặt", "SLOT_TAKEN") from exc
+            # Backward-compatible response while an older replica is finishing
+            # its migration; new replicas use the explicit capacity check above.
+            raise AppException(409, "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu", "SLOT_FULL") from exc
         raise
     return public_appointment(row)
 

@@ -216,6 +216,12 @@ export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false,
   return await apiRequest(`/catalog/doctors/${doctor_id}/slots?${params.toString()}`, { signal });
 }
 
+export function fetchSlotCapacities(slotIds, signal) {
+  const params = new URLSearchParams();
+  slotIds.forEach(slotId => params.append('slot_id', slotId));
+  return apiRequest(`/booking/slots/capacity?${params.toString()}`, { signal, cache: 'no-store' });
+}
+
 export function fetchBranches(page = 1, signal) {
   return apiRequest(`/catalog/branches?page=${page}&limit=100`, { signal });
 }

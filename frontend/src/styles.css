@@ -500,8 +500,8 @@ html:has(dialog[open]) { overflow: hidden; }
 .slot--skeleton { background: var(--skeleton); border-color: var(--skeleton); }
 .slot-recheck { align-self: flex-start; }
 .slot:disabled {
-  background: var(--disabled);
-  border-color: var(--disabled);
+  background: #d3ddd8;
+  border-color: #b7c5bd;
   color: var(--disabled-text);
   cursor: not-allowed;
 }
