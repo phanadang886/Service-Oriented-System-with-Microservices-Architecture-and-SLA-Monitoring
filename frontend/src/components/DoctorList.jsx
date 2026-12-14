@@ -20,7 +20,7 @@ function usePageSize() {
   return size;
 }
 
-export default function DoctorList({ onSelectDoctor }) {
+export default function DoctorList({ onSelectDoctor, onViewDoctor, priceList = false }) {
   const limit = usePageSize();
   const [departments, setDepartments] = useState([]);
   const [departmentId, setDepartmentId] = useState('');
@@ -95,9 +95,10 @@ export default function DoctorList({ onSelectDoctor }) {
         <div className="shell intro__inner">
           <div>
             <p className="eyebrow">Chăm sóc chủ động</p>
-            <h1 className="intro__title">Tìm bác sĩ phù hợp với bạn</h1>
-            <p className="intro__lede">
-              Chọn chuyên khoa, xem phí khám và đặt lịch theo thời gian của bạn.
+              <h1 className="intro__title">{priceList ? 'Bảng giá dịch vụ' : 'Tìm bác sĩ phù hợp với bạn'}</h1>
+              <p className="intro__lede">
+              {priceList ? 'Tra cứu phí khám theo bác sĩ và chuyên khoa. Giá minh họa bằng VND, chưa gồm xét nghiệm và thuốc.'
+                : 'Chọn chuyên khoa, xem phí khám và đặt lịch theo thời gian của bạn.'}
             </p>
           </div>
           <dl className="stats">
@@ -160,7 +161,7 @@ export default function DoctorList({ onSelectDoctor }) {
 
         <section aria-labelledby="roster-title">
           <div className="section-head">
-            <h2 id="roster-title">Danh sách bác sĩ</h2>
+            <h2 id="roster-title">{priceList ? 'Phí khám theo bác sĩ' : 'Danh sách bác sĩ'}</h2>
             {!loading && total > 0 && <p role="status">Hiển thị {(page - 1) * limit + 1}–{(page - 1) * limit + doctors.length} trong {total} bác sĩ</p>}
           </div>
           {departmentError && !error && (
@@ -203,7 +204,8 @@ export default function DoctorList({ onSelectDoctor }) {
                     <tr key={doctor.id}>
                       <td>
                         <p className="doctor__title">{doctor.title}</p>
-                        <p className="doctor__name">{doctor.full_name}</p>
+                        <button className="doctor-link doctor__name" type="button" onClick={() => onViewDoctor(doctor.id)}
+                          aria-label={`Hồ sơ bác sĩ ${doctor.full_name}`}>{doctor.full_name}</button>
                       </td>
                       <td className="doctor__dept">{doctor.department?.name || 'Đa khoa'}</td>
                       <td className="doctor__price">

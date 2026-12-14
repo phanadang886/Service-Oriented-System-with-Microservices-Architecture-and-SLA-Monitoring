@@ -22,7 +22,7 @@ function hasStarted(item) {
   return Date.parse(item.slot?.start_time) <= Date.now();
 }
 
-export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
+export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
   const [appointments, setAppointments] = useState([]);
   const [filter, setFilter] = useState('');
   const [loading, setLoading] = useState(true);
@@ -83,6 +83,9 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
     } catch (err) {
       if (err.code === 'ALREADY_CANCELLED') {
         setFlash('Lịch này đã huỷ trước đó.');
+        await load();
+      } else if (err.code === 'ALREADY_CHECKED_IN') {
+        setFlash('Lịch đã được tiếp đón và không thể hủy.');
         await load();
       } else if (err.status === 401) {
         setNeedsAuth(true);
@@ -178,9 +181,10 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
                   </div>
                   <div>
                     <p className="appt__code">Mã {appointmentCode(item.id)}</p>
+                    {item.branch && <p className="appt__note">{item.branch.name}</p>}
                     <p className="appt__badge">
                       <span className={`badge badge--${item.status.toLowerCase()}`}>
-                        {STATUS_LABEL[item.status] || item.status}
+                        {item.checked_in_at ? 'Đã tiếp đón' : (STATUS_LABEL[item.status] || item.status)}
                       </span>
                     </p>
                     {item.note && <p className="appt__note">Ghi chú: {item.note}</p>}
@@ -189,9 +193,13 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse }) {
                     )}
                   </div>
                   <div className="appt__actions">
-                    {cancelled || started ? (
+                    {user.role === 'PATIENT' && item.status === 'CONFIRMED' &&
+                      Date.parse(item.slot?.end_time || item.slot?.start_time) <= Date.now() && (
+                      <button className="btn btn--secondary btn--sm" onClick={() => onRate(item)}>Đánh giá</button>
+                    )}
+                    {cancelled || started || item.checked_in_at ? (
                       <span className="appt__inactive">
-                        {cancelled ? 'Đã huỷ · không thể thao tác' : 'Đã đến giờ khám'}
+                        {cancelled ? 'Đã huỷ · không thể thao tác' : item.checked_in_at ? 'Đã tiếp đón · không thể huỷ' : 'Đã đến giờ khám'}
                       </span>
                     ) : confirming ? (
                       <div className="appt__confirm">

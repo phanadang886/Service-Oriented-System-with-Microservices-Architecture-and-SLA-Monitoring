@@ -1,8 +1,18 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Index
+from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Index, Text, func, text
 from sqlalchemy.orm import relationship
 from services.catalog.app.database import Base
+
+DEFAULT_BRANCH_ID = "00000000-0000-4000-8000-000000000001"
+
+
+class Branch(Base):
+    __tablename__ = "branches"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    name = Column(String(120), nullable=False, unique=True)
+    address = Column(String(255))
 
 
 class Department(Base):
@@ -35,13 +45,30 @@ class TimeSlot(Base):
 
     id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=False, index=True)
+    branch_id = Column(String(36), ForeignKey("branches.id"), nullable=False,
+                       server_default=text(f"'{DEFAULT_BRANCH_ID}'"))
     start_time = Column(DateTime(timezone=True), nullable=False)
     end_time = Column(DateTime(timezone=True), nullable=False)
     is_available = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False)
 
     doctor = relationship("Doctor", back_populates="slots")
+    branch = relationship("Branch", lazy="joined")
 
     __table_args__ = (
         Index("idx_doctor_slot_time", "doctor_id", "start_time", "end_time"),
+        Index("ix_time_slots_branch_id", "branch_id"),
     )
+
+
+class DoctorQuestion(Base):
+    __tablename__ = "doctor_questions"
+
+    id = Column(String(36), primary_key=True)
+    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=False)
+    doctor_user_id = Column(String(36), nullable=False, index=True)
+    patient_id = Column(String(36), nullable=False, index=True)
+    question = Column(Text, nullable=False)
+    answer = Column(Text)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    answered_at = Column(DateTime(timezone=True))

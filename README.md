@@ -431,6 +431,8 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 
 **Thiết kế MedBooking:** [Quy ước giao diện](docs/giao-dien-medbooking.md) áp dụng cho các màn hiện tại và tính năng bổ sung.
 
+Bản web có hồ sơ bác sĩ, bảng giá dịch vụ, hộp thư hỏi đáp riêng, đánh giá lượt khám và thông tin cá nhân. Xem [kế hoạch mở rộng](docs/superpowers/plans/2026-12-14-medbooking-web.md) và [đặc tả API](docs/api-spec.md).
+
 **Nếu kẹt thời gian, cắt theo thứ tư:** xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt bị khó.
 
 Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự sinh trang tài liệu đầy đủ từ code.
@@ -503,6 +505,24 @@ Chi tiết theo tuần: xem `PHAN-CONG.xlsx`.
 Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nếu chưa quen, cần đủ 4 tuần.
 
 ---
+
+### 12.1 Mở rộng bản web sau mốc 4 tuần
+
+| Hạng mục | Tiêu chí nghiệm thu |
+|---|---|
+| Hồ sơ bác sĩ và bảng giá | Mở từ danh sách, tra cứu theo bác sĩ/chuyên khoa, dùng cùng mức phí Catalog và luồng đặt lịch. |
+| Hỏi bác sĩ | Bệnh nhân gửi câu hỏi riêng đến hồ sơ đã liên kết; bác sĩ nhận và trả lời trong hộp thư. |
+| Đánh giá | Bệnh nhân gửi một điểm cho mỗi lịch đủ điều kiện. Hồ sơ chỉ hiển thị điểm tổng hợp. |
+| Thông tin cá nhân | Bệnh nhân và bác sĩ phải điền đủ hồ sơ để sử dụng các tính năng tài khoản. Email đăng nhập chỉ đọc. |
+| Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
+
+### 12.2 Mở rộng nghiệp vụ phòng khám
+
+Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau.
+
+Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Auth quản lý hồ sơ trong `auth_db`; người dùng sửa hồ sơ của mình, còn email đăng nhập chỉ đọc. Lễ tân và quản trị không phải điền hồ sơ mở rộng. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
+
+Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
 
 ## 13. Rủi ro
 
@@ -578,16 +598,18 @@ cp .env.example .env
 Copy-Item .env.example .env
 ```
 
+Thay các giá trị `<change your secret>` trong `.env` trước khi chạy. Dùng khóa JWT ngẫu nhiên ít nhất 32 byte và mật khẩu riêng cho PostgreSQL, Grafana. Dùng ký tự an toàn cho URL trong mật khẩu PostgreSQL vì Compose nhúng mật khẩu vào chuỗi kết nối.
+
 **Bước 2**: Khởi động toàn bộ hệ sinh thái (4 microservices, Postgres, Redis, Nginx, Prometheus, Grafana):
 ```bash
-docker compose up --build -d
+docker compose up --build -d --wait
 ```
 
 **Bước 3**: Kiểm tra trạng thái các container:
 ```bash
 docker compose ps
 ```
-Khi thấy tất cả các service hiển thị trạng thái `Up` và `(healthy)` là hệ thống đã sẵn sàng 100%.
+Các container có health check phải báo `healthy`; Nginx exporter chỉ cần báo `Up`. Sau đó nạp dữ liệu mẫu theo mục 16.4 và thử luồng nghiệp vụ qua giao diện hoặc gateway.
 
 ---
 
@@ -595,13 +617,12 @@ Khi thấy tất cả các service hiển thị trạng thái `Up` và `(healthy
 
 | Thành phần | Địa chỉ truy cập | Ghi chú |
 |---|---|---|
-| **API Gateway (Nginx)** | `http://localhost/health` hoặc `http://localhost:8080/health` | Cửa ngõ duy nhất định tuyến toàn bộ API |
-| **Auth Service Docs** | `http://localhost:8001/docs` | Swagger UI thử nghiệm đăng ký, đăng nhập |
-| **Catalog Service Docs** | `http://localhost:8002/docs` | Swagger UI xem khoa, bác sĩ, khung giờ khám |
-| **Booking Service Docs** | `http://localhost:8003/docs` | Swagger UI dịch vụ đặt lịch |
-| **Notification Service Docs** | `http://localhost:8004/docs` | Swagger UI dịch vụ thông báo |
+| **MedBooking** | `http://localhost:3001` | Giao diện đặt lịch, gọi API qua gateway |
+| **API Gateway (Nginx)** | `http://localhost:8080/health` | Định tuyến các API `/api/*`; xem [đặc tả API](docs/api-spec.md) |
 | **Prometheus** | `http://localhost:9090` | Dashboard giám sát số liệu và target scrape |
-| **Grafana** | `http://localhost:3000` | Dashboard đo lường SLO (user: `admin` / pass: `admin`) |
+| **Grafana** | `http://localhost:3000` | Dashboard `clinic-sla`; tài khoản `admin`, mật khẩu theo `GRAFANA_ADMIN_PASSWORD` khi khởi tạo volume |
+
+Compose không công bố cổng `8001`–`8004` của từng service. Gọi API qua cổng `8080`.
 
 ---
 
@@ -620,7 +641,7 @@ Nếu seed báo `ConnectionTimeout` ở `localhost:5432`, kiểm tra `docker com
 # Lần đầu hoặc nạp bổ sung; mô tả khoa được đồng bộ từ CSV
 python scripts/seed.py
 
-# Xoá dữ liệu cũ rồi nạp lại — dùng trước mỗi lần chạy Locust
+# Xoá dữ liệu cũ rồi nạp lại — chỉ dùng trên DB thử nghiệm
 python scripts/seed.py --reset
 
 # Kiểm chứng dòng 9: chạy thêm lượt thứ hai, không reset
@@ -640,9 +661,11 @@ Kết quả mong đợi trên DB trống hoặc sau `--reset`:
 Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
 Lần nạp đầu và `--reset` tạo khung giờ cho 5 ngày làm việc kế tiếp.
 Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
+Khi khung giờ demo đã qua, dùng `python scripts/seed.py --start-date YYYY-MM-DD` trên DB demo để nạp đợt mới. Chọn ngày trong tương lai. Lệnh bổ sung khung giờ và lịch hẹn mẫu, giữ dữ liệu đã có.
 `--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
 Khi số dòng không đổi, script in `DAT: luot 2 khong doi so ban ghi.`
 Nếu số dòng thay đổi, script in bảng bị ảnh hưởng và trả mã lỗi `1`.
+Khi đo tải, dùng `load/pool.py` để tạo bộ dữ liệu riêng cho từng lượt thay vì reset dữ liệu demo.
 
 Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script báo DB nào đã lưu thành công. Kiểm tra lại dữ liệu trước khi chạy tiếp.
 
@@ -665,13 +688,18 @@ Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script bá
 * **Đăng nhập lấy JWT Token**:
   * Gửi `POST /api/auth/login` với email và password vừa tạo.
   * Nhận token `access_token` có hiệu lực trong 3600 giây (1 giờ).
-  * Copy mã token này dán vào nút **Authorize** (`Bearer <token>`) trên Swagger UI để gọi các API yêu cầu xác thực.
+  * Gửi header `Authorization: Bearer <token>` khi gọi các API yêu cầu xác thực.
+* **Hoàn tất hồ sơ trước khi đặt lịch**: trên web, điền đủ mục **Cá nhân**. Nếu gọi API, gửi `PUT /api/auth/me/profile` theo [đặc tả hồ sơ](docs/api-spec.md#get-put-apiauthmeprofile) rồi dùng `session.access_token` trong phản hồi. Token chưa hoàn tất hồ sơ nhận `403 PROFILE_INCOMPLETE` khi gọi API đặt lịch.
 
 #### 2. Xem danh mục và tìm kiếm (Catalog Service)
 * **Lấy danh sách khoa**: Gọi `GET /api/catalog/departments?page=1&limit=20`.
 * **Lấy danh sách bác sĩ & lọc theo khoa**: Gọi `GET /api/catalog/doctors?department_id=<id_khoa>&page=1&limit=20`.
 * **Tìm kiếm bác sĩ theo tên**: Gọi `GET /api/catalog/doctors?q=Minh`.
 * **Xem khung giờ khám còn trống**: Gọi `GET /api/catalog/doctors/{id}/slots`.
+
+Trên stack thử đã nạp dữ liệu, chạy `python scripts/check_booking.py --gateway http://localhost:18080` để kiểm tra đặt, hủy, đặt lại và bản ghi thông báo. Dùng địa chỉ gateway của stack thử vì lệnh tạo tài khoản và lịch hẹn.
+
+Mục **Hỏi bác sĩ** chỉ nhận câu hỏi cho hồ sơ có `user_id` liên kết với tài khoản `DOCTOR`. Để demo, dùng hồ sơ và tài khoản thử nghiệm, không dùng danh tính bác sĩ thật. Xem [cách chuẩn bị tài khoản trả lời](docs/giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ).
 
 ---
 
@@ -683,8 +711,8 @@ Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script bá
 2. **Lỗi `permission denied while trying to connect to docker_engine`**:
    * *Nguyên nhân*: Docker Desktop chưa mở hoặc Windows chưa cập nhật quyền người dùng.
    * *Khắc phục*: Mở ứng dụng Docker Desktop, hoặc restart máy tính một lần nếu mới cài đặt.
-3. **Lỗi đụng độ cổng 80 trên Windows (IIS chiếm cổng 80)**:
-   * *Khắc phục*: Hệ thống đã mở sẵn cổng dự phòng `8080`. Bạn có thể truy cập qua `http://localhost:8080/health`.
+3. **Lỗi cổng `8080` đã được dùng**:
+   * *Khắc phục*: Đổi `GATEWAY_PORT` trong `.env` rồi chạy lại Compose. Dùng cổng mới khi gọi trực tiếp gateway.
 4. **Cách dừng và dọn dẹp hệ thống**:
    * Dừng tạm thời (giữ dữ liệu DB): `docker compose down`
-   * Dừng và xóa sạch dữ liệu để test lại từ đầu: `docker compose down -v`
+   * Chỉ trên project thử nghiệm: `docker compose down -v` xóa volume PostgreSQL, Redis, Prometheus và Grafana của project đó.

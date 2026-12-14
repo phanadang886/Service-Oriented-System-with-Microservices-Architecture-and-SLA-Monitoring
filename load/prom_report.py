@@ -8,12 +8,13 @@ always line up with the run they claim to describe.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from datetime import datetime
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
-PROM = 'http://127.0.0.1:9090/api/v1/'
+PROM = os.getenv('PROMETHEUS_URL', 'http://127.0.0.1:9090/api/v1/')
 SERVICES = '(auth|catalog|booking|notification)_service_http_requests_total'
 
 P95 = ('histogram_quantile(0.95, sum by (job, le) '
@@ -30,9 +31,28 @@ def range_query(expr: str, start: int, end: int, step: str = '30s') -> list[dict
         return json.load(response)['data']['result']
 
 
-def instant(expr: str) -> list[dict]:
-    with urlopen(PROM + 'query?' + urlencode({'query': expr}), timeout=20) as response:
+def instant(expr: str, at: int | None = None) -> list[dict]:
+    params = {'query': expr}
+    if at is not None:
+        params['time'] = at
+    with urlopen(PROM + 'query?' + urlencode(params), timeout=20) as response:
         return json.load(response)['data']['result']
+
+
+def run_window(result: dict) -> tuple[int, int]:
+    """Return ``(start, end)`` epoch seconds for the recorded run.
+
+    ``started_at`` is used when the runner recorded it. Older result files
+    only carry ``finished_at``, so the phase total is subtracted instead.
+    """
+    config = result['config']
+    total = config['ramp_seconds'] + config['hold_seconds'] + config['ramp2_seconds']
+    started = result.get('started_at')
+    if started:
+        start = int(datetime.fromisoformat(started).timestamp())
+        return start, start + total
+    end = int(datetime.fromisoformat(result['finished_at']).timestamp())
+    return end - total, end
 
 
 def peak(rows: list[dict]) -> float | None:
@@ -45,8 +65,7 @@ def main() -> int:
     with open(path, encoding='utf-8') as source:
         result = json.load(source)
     config = result['config']
-    end = int(datetime.fromisoformat(result['finished_at']).timestamp())
-    start = end - config['ramp_seconds'] - config['hold_seconds'] - config['ramp2_seconds']
+    start, end = run_window(result)
     ramp1_end = start + config['ramp_seconds']
     hold_end = ramp1_end + config['hold_seconds']
 
@@ -73,20 +92,21 @@ def main() -> int:
         value = peak(range_query(FRESHNESS, begin, finish))
         print(f"   notification   freshness p95 peak {value:.1f} s" if value is not None else '   notification   no samples')
 
+    window = f'{end - start}s'
     print('\n== Whole run ==')
     for name, expr in (
-        ('queue length max', 'max_over_time(redis_queue_length[20m])'),
-        ('events sent', 'sum(increase(notification_events_total{outcome="sent"}[20m]))'),
-        ('events dead letter', 'sum(increase(notification_events_total{outcome="dead_letter"}[20m]))'),
+        ('queue length max', f'max_over_time(redis_queue_length[{window}])'),
+        ('events sent', f'sum(increase(notification_events_total{{outcome="sent"}}[{window}]))'),
+        ('events dead letter', f'sum(increase(notification_events_total{{outcome="dead_letter"}}[{window}]))'),
     ):
-        rows = instant(expr)
+        rows = instant(expr, end)
         print(f"   {name:22} {[round(float(r['value'][1]), 1) for r in rows]}")
 
     print('\n== Peak CPU cores / memory MiB per service ==')
     cpu = instant('max_over_time(sum by (container_label_com_docker_compose_service) '
-                  '(rate(container_cpu_usage_seconds_total{name=~".+"}[2m]))[20m:30s])')
+                  f'(rate(container_cpu_usage_seconds_total{{name=~".+"}}[2m]))[{window}:30s])', end)
     memory = instant('max_over_time(sum by (container_label_com_docker_compose_service) '
-                     '(container_memory_working_set_bytes{name=~".+"})[20m:30s])')
+                     f'(container_memory_working_set_bytes{{name=~".+"}})[{window}:30s])', end)
     cpu_map = {row['metric'].get('container_label_com_docker_compose_service'): float(row['value'][1]) for row in cpu}
     mem_map = {row['metric'].get('container_label_com_docker_compose_service'): float(row['value'][1]) for row in memory}
     for name in sorted(cpu_map, key=lambda key: cpu_map[key] or 0, reverse=True):

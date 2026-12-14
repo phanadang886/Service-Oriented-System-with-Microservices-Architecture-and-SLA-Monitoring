@@ -4,8 +4,13 @@ import DoctorList from './components/DoctorList';
 import BookingModal from './components/BookingModal';
 import LoginModal from './components/LoginModal';
 import MyAppointments from './components/MyAppointments';
+import DoctorProfile from './components/DoctorProfile';
+import DoctorQuestions from './components/DoctorQuestions';
+import PersonalProfile, { needsPersonalProfile } from './components/PersonalProfile';
+import RatingDialog from './components/RatingDialog';
+import Reception from './components/Reception';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
-import { fetchDepartments, fetchDoctors, fetchMyAppointments, getCurrentUser, getStoredUser, logoutUser } from './api';
+import { fetchDepartments, fetchDoctors, fetchMyAppointments, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import './styles.css';
 
 const quickActions = [
@@ -200,44 +205,80 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
 export default function App() {
   const [user, setUser] = useState(() => getStoredUser());
   const [patientProfiles, setPatientProfiles] = useState(() => loadPatientProfiles(getStoredUser()));
-  const [activeTab, setActiveTab] = useState('home');
+  const [session, setSession] = useState(getSessionVersion);
+  const [activeTab, setActiveTab] = useState(() => getStoredUser()?.role === 'RECEPTIONIST' ? 'reception' : 'home');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [bookingFlow, setBookingFlow] = useState(false);
+  const [doctorId, setDoctorId] = useState(null);
+  const [questionDoctor, setQuestionDoctor] = useState(null);
+  const [ratingAppointment, setRatingAppointment] = useState(null);
   const dialogTrigger = useRef(null);
+  const profileRequired = needsPersonalProfile(user) || needsPersonalProfile(getStoredUser());
+  const visibleTab = profileRequired ? 'account' : activeTab;
 
   useEffect(() => {
     setPatientProfiles(loadPatientProfiles(user));
   }, [user?.id, user?.email]);
 
   useLayoutEffect(() => {
-    if (!isAuthOpen && !selectedDoctor && dialogTrigger.current) {
+    if (!isAuthOpen && !selectedDoctor && !ratingAppointment && dialogTrigger.current) {
       (dialogTrigger.current.isConnected ? dialogTrigger.current : document.getElementById('main-content'))?.focus();
       dialogTrigger.current = null;
     }
-  }, [isAuthOpen, selectedDoctor]);
+  }, [isAuthOpen, selectedDoctor, ratingAppointment]);
+
+  function navigate(tab) {
+    setActiveTab(profileRequired ? 'account' : tab);
+    setDoctorId(null);
+    if (tab !== 'questions') setQuestionDoctor(null);
+    document.getElementById('main-content')?.focus();
+  }
 
   useEffect(() => {
-    if (!getStoredUser()) return;
-    getCurrentUser()
-      .then(setUser)
-      .catch(() => {
-        logoutUser();
-        setUser(null);
-      });
+    window.addEventListener('storage', handleSessionStorage);
+    return () => window.removeEventListener('storage', handleSessionStorage);
   }, []);
 
+  useEffect(() => {
+    if (!getStoredUser()) return undefined;
+    const controller = new AbortController();
+    getCurrentUser(controller.signal)
+      .then(currentUser => { if (!controller.signal.aborted) setUser(currentUser); })
+      .catch(error => {
+        if (!controller.signal.aborted && error.status === 401 && error.code !== 'SESSION_CHANGED') handleLogout();
+      });
+    return () => controller.abort();
+  }, [session]);
+
   function handleLogout() {
-    logoutUser();
+    try { logoutUser(); } catch { window.location.reload(); return; }
     setUser(null);
+    setSession(getSessionVersion());
+    setRatingAppointment(null);
     setActiveTab('home');
+    setDoctorId(null);
+    setQuestionDoctor(null);
+    setSelectedDoctor(null);
   }
 
   function handleLoginSuccess() {
-    setUser(getStoredUser());
-    getCurrentUser()
-      .then(currentUser => { if (getStoredUser()) setUser(currentUser); })
-      .catch(() => {});
+    const signedInUser = getStoredUser();
+    setUser(signedInUser);
+    if (needsPersonalProfile(signedInUser)) {
+      setSelectedDoctor(null);
+      setQuestionDoctor(null);
+      setDoctorId(null);
+      setActiveTab('account');
+    } else if (signedInUser?.role === 'RECEPTIONIST') {
+      setSelectedDoctor(null);
+      setActiveTab('reception');
+    } else if (activeTab === 'reception') {
+      setActiveTab('home');
+    }
+    if (user) setSelectedDoctor(null);
+    setRatingAppointment(null);
+    setSession(getSessionVersion());
   }
 
   function handleProfilesChange(nextProfiles) {
@@ -257,42 +298,53 @@ export default function App() {
 
   function startBooking() {
     if (!user) { openAuth(); return; }
+    if (profileRequired) { setActiveTab('account'); return; }
     setBookingFlow(true);
   }
 
-  function openProfile() {
+  function openPatientProfiles() {
     if (!user) { openAuth(); return; }
-    setActiveTab('profile');
+    setActiveTab(profileRequired ? 'account' : 'profile');
+  }
+
+  function openDoctorProfile(id) {
+    setDoctorId(id);
+    document.getElementById('main-content')?.focus();
   }
 
   return (
     <div className="app">
       <Navbar
         user={user}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        activeTab={visibleTab}
+        profileRequired={profileRequired}
+        setActiveTab={navigate}
         onOpenAuth={openAuth}
-        onProfile={openProfile}
+        onProfile={openPatientProfiles}
         onLogout={handleLogout}
       />
 
       <main className="app__main" id="main-content" tabIndex={-1}>
-        {activeTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => setActiveTab(type || 'doctors')} onAppointments={() => setActiveTab('my-appointments')} onProfile={openProfile} onOpenAuth={openAuth} />}
-        {activeTab === 'doctors' && <DoctorList onSelectDoctor={openBooking} />}
-        {activeTab === 'prices' && <GroupedPricesPage onNavigate={setActiveTab} />}
-        {['ask', 'news', 'reviews', 'process'].includes(activeTab) && <ContentPage type={activeTab} onNavigate={setActiveTab} />}
-        {activeTab === 'profile' && <PatientProfilePage user={user} profiles={patientProfiles} onProfilesChange={handleProfilesChange} onNavigate={setActiveTab} onLogout={handleLogout} />}
-        {activeTab === 'my-appointments' && (
+        {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} />}
+        {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />}
+        {['doctors', 'prices'].includes(visibleTab) && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} priceList={activeTab === 'prices'} onSelectDoctor={openBooking} onViewDoctor={openDoctorProfile} /></div>}
+        {!profileRequired && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={openBooking} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
+        {visibleTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor} onSelect={setQuestionDoctor} onOpenAuth={openAuth} />}
+        {visibleTab === 'account' && <PersonalProfile key={user?.id ?? 'guest'} user={user} required={profileRequired} onOpenAuth={openAuth} onUpdated={updated => { if (getStoredUser()?.id !== updated.id) return; setStoredUser(updated); setUser(updated); setSession(getSessionVersion()); }} />}
+        {visibleTab === 'profile' && <PatientProfilePage user={user} profiles={patientProfiles} onProfilesChange={handleProfilesChange} onNavigate={navigate} onLogout={handleLogout} />}
+        {['ask', 'news', 'reviews', 'process'].includes(visibleTab) && <ContentPage type={visibleTab} onNavigate={navigate} />}
+        {visibleTab === 'my-appointments' && (
           <MyAppointments
-            key={user?.id ?? 'guest'}
+            key={session}
             user={user}
             onOpenAuth={openAuth}
-            onBrowse={() => setActiveTab('doctors')}
+            onBrowse={() => navigate('doctors')}
+            onRate={appointment => { dialogTrigger.current = document.activeElement; setRatingAppointment(appointment); }}
           />
         )}
       </main>
 
-      {bookingFlow && <AppointmentFlow user={user} profiles={patientProfiles} onBack={() => setBookingFlow(false)} onManageProfiles={() => { setBookingFlow(false); setActiveTab('profile'); }} onComplete={() => { setBookingFlow(false); setActiveTab('doctors'); }} />}
+      {bookingFlow && <AppointmentFlow user={user} profiles={patientProfiles} onBack={() => setBookingFlow(false)} onManageProfiles={() => { setBookingFlow(false); navigate('profile'); }} onComplete={() => { setBookingFlow(false); navigate('doctors'); }} />}
 
       <footer className="colophon">
         <div className="shell colophon__inner">
@@ -301,7 +353,7 @@ export default function App() {
         </div>
       </footer>
 
-      {selectedDoctor && <BookingModal
+      {!profileRequired && selectedDoctor && <BookingModal
         key={selectedDoctor.id}
         doctor={selectedDoctor}
         isOpen={!isAuthOpen}
@@ -310,9 +362,11 @@ export default function App() {
         onOpenAuth={openAuth}
         onViewAppointments={() => {
           setSelectedDoctor(null);
-          setActiveTab('my-appointments');
+          navigate('my-appointments');
         }}
       />}
+
+      {!profileRequired && ratingAppointment && <RatingDialog appointment={ratingAppointment} onClose={() => setRatingAppointment(null)} onOpenAuth={openAuth} />}
 
       {isAuthOpen && <LoginModal
         isOpen={isAuthOpen}

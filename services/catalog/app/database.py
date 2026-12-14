@@ -13,6 +13,7 @@ elif db_url.startswith("sqlite://") and not db_url.startswith("sqlite+aiosqlite:
 engine = create_async_engine(
     db_url,
     echo=False,
+    hide_parameters=True,
     future=True,
     pool_pre_ping=True,
     **postgres_pool_options(db_url, "catalog"),

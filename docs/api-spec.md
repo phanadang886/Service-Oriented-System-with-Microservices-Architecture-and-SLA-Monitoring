@@ -10,7 +10,7 @@
 **Base URL qua gateway:**
 
 ```
-http://localhost/api/{service}
+http://localhost:8080/api/{service}
 ```
 
 | Service | Tiền tố | Cổng nội bộ |
@@ -22,11 +22,13 @@ http://localhost/api/{service}
 
 **Kiểu dữ liệu:** JSON, UTF-8.
 
-**Xác thực:** mọi endpoint (trừ `register` và `login`) cần header:
+**Xác thực:** các endpoint yêu cầu đăng nhập cần header:
 
 ```
 Authorization: Bearer <token>
 ```
+
+Đăng ký, đăng nhập và các endpoint được mô tả là công khai không cần token.
 
 **Mã lỗi chuẩn:**
 
@@ -98,6 +100,8 @@ Response `201`:
   "email": "nam@example.com",
   "full_name": "Nguyễn Văn Nam",
   "role": "PATIENT",
+  "branch_id": null,
+  "profile_complete": false,
   "created_at": "2026-10-11T08:00:00Z"
 }
 ```
@@ -121,24 +125,49 @@ Response `200`:
   "expires_in": 3600,
   "user": {
     "id": "uuid",
-    "role": "PATIENT"
+    "role": "PATIENT",
+    "branch_id": null,
+    "profile_complete": false
   }
 }
 ```
 
 Lỗi `401` code `INVALID_CREDENTIALS`. Cố ý trả chung thông báo cho sai email và sai mật khẩu, không nói rõ cái nào sai — tránh lộ thông tin email nào đã đăng ký.
 
-**Lưu ý demo:** cần có ít nhất 1 tài khoản `DOCTOR` và 1 `ADMIN` tạo sẵn bằng script seed, vì không có API đăng ký vai bác sĩ.
+**Lưu ý demo:** có thể tự đăng ký `DOCTOR`. Để nhận câu hỏi hoặc xem lịch bác sĩ, tài khoản phải hoàn tất hồ sơ và được liên kết với hồ sơ bác sĩ trong Catalog. Xem [cách tạo bác sĩ demo](giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ). Các vai trò `ADMIN` và `RECEPTIONIST` không được cấp qua đăng ký công khai.
 
 ### GET `/api/auth/me`
 
 Response `200`: giống hình người dùng ở `register`.
+
+### PATCH `/api/auth/me`
+
+Thay đổi tên hiển thị của tài khoản đang đăng nhập: `{ "full_name": "Nguyễn Văn Nam" }`. Tên được bỏ khoảng trắng đầu/cuối và phải dài 2–255 ký tự. Không chấp nhận trường khác. Trả `200` cùng cấu trúc với `GET /me`.
+
+### GET, PUT `/api/auth/me/profile`
+
+- `GET` đọc hồ sơ riêng tư của chính tài khoản đang đăng nhập. Trường chưa có trả `null`; email đăng nhập dùng lại từ tài khoản. Phản hồi có `Cache-Control: no-store`.
+- `PUT` dành cho `PATIENT` và `DOCTOR`. Gửi đủ `full_name`, `date_of_birth` (`YYYY-MM-DD`), `phone` (số di động Việt Nam, nhận `0` hoặc `+84`), `gender` (`MALE`, `FEMALE`, `OTHER`, `PREFER_NOT_TO_SAY`), `province`, `ward`, `address`. Không gửi email, vai trò hoặc mã người dùng.
+- Trả `200` với `{profile, session}`. `session` có cùng cấu trúc với đăng nhập: JWT mới giữ thời hạn cũ và mang `profile_complete: true`. JWT không chứa các trường hồ sơ mới. `GET /me` và đăng nhập cũng trả trạng thái hoàn tất nhưng không trả các trường riêng tư mới.
+- Lịch cá nhân, đặt/hủy lịch, lịch bác sĩ, đánh giá, hỏi đáp và thông báo cá nhân trả `403 PROFILE_INCOMPLETE` nếu JWT bệnh nhân hoặc bác sĩ chưa có `profile_complete: true`. API công khai vẫn đọc được. Lễ tân và quản trị dùng hồ sơ tài khoản đã được cấp, không bị chặn bởi bước này.
+
+### POST `/api/auth/receptionists`
+
+Chỉ `ADMIN` được cấp tài khoản `RECEPTIONIST` bằng `email`, `password`, `full_name` và `branch_id` (UUID chi nhánh). Auth xác minh chi nhánh qua Catalog. Trả `201` với hồ sơ tài khoản, `404 BRANCH_NOT_FOUND` nếu chi nhánh không tồn tại, `409 EMAIL_EXISTS` nếu trùng email hoặc `503 DEPENDENCY_UNAVAILABLE` nếu không xác minh được. Đăng ký công khai không cấp vai trò lễ tân. Đăng nhập và `/me` trả `branch_id` của lễ tân; các vai trò khác nhận `null`.
 
 ---
 
 ## Service 2 — Catalog
 
 Cổng 8002. Phụ trách: **người Thành**. Đọc nhiều, có cache Redis.
+
+### GET `/api/catalog/branches`, GET `/api/catalog/branches/{branch_id}`
+
+API công khai. Danh sách phân trang; chi tiết trả `id`, `name` và `address` (có thể `null`). Mã chi nhánh không tồn tại trả `404 BRANCH_NOT_FOUND`.
+
+### POST `/api/catalog/branches`
+
+Chỉ `ADMIN`. Nhận `name` và `address` tùy chọn. Trả `201`; tên đã có trả `409 BRANCH_EXISTS`.
 
 ### GET `/api/catalog/departments`
 
@@ -159,6 +188,7 @@ Tham số lọc:
 |---|---|---|
 | `department_id` | uuid | Lọc theo khoa |
 | `q` | string | Tìm theo tên |
+| `accepts_questions` | bool | `true`: chỉ hiện hồ sơ đang hoạt động liên kết với tài khoản `DOCTOR` đã xác nhận qua Auth |
 | `page`, `limit` | int | Phân trang |
 
 ```json
@@ -178,9 +208,15 @@ Tham số lọc:
 
 **Cache:** kết quả cache trong Redis 5 phút. Khi `POST`/`DELETE` bác sĩ hoặc khung giờ, phải xoá cache liên quan — không xoá thì người dùng thấy dữ liệu cũ tối đa 5 phút.
 
+### GET `/api/catalog/doctors/{doctor_id}`
+
+Trả thông tin công khai của hồ sơ đang hoạt động, với cấu trúc từng mục của danh sách bác sĩ và hai trường bổ sung: `department_description` (string hoặc `null`), `accepts_questions` (bool). Không trả `user_id`. Hồ sơ thiếu hoặc ngừng hoạt động trả `404 DOCTOR_NOT_FOUND`.
+
+Catalog xác minh liên kết qua `POST /internal/catalog/doctor-accounts` trong mạng Docker. Auth chỉ trả tập ID ứng với tài khoản `DOCTOR`; endpoint không được công bố qua gateway. Nếu Auth chưa sẵn sàng, hồ sơ vẫn đọc được với `accepts_questions: false`; danh sách lọc hỏi đáp và thao tác gửi mới trả `503 DEPENDENCY_UNAVAILABLE`.
+
 ### GET `/api/catalog/doctors/{doctor_id}/slots`
 
-Trả về các khung giờ còn trống.
+Trả các khung giờ công bố, kèm `branch` (`id`, `name`, `address`). Dùng `branch_id` để lọc theo chi nhánh.
 
 ```json
 {
@@ -220,6 +256,18 @@ Trả về các khung giờ còn trống.
 ```
 
 Lỗi `409` nếu khung giờ chồng lấn, code `SLOT_OVERLAP`.
+Có thể truyền `branch_id`; nếu bỏ qua, slot thuộc **Chi nhánh chính**. Một bác sĩ không thể mở hai ca chồng giờ ở hai chi nhánh.
+
+### GET, POST `/api/catalog/questions`
+
+Phản hồi hộp thư có `Cache-Control: no-store` và không chứa ID tài khoản người gửi hoặc người nhận.
+
+- `GET` dùng JWT `PATIENT` hoặc `DOCTOR`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `created_at`, `answered_at` (hoặc `null`).
+- `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
+
+### PUT `/api/catalog/questions/{question_id}/answer`
+
+Chỉ `DOCTOR` được liên kết với hồ sơ nhận câu hỏi. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
 
 ---
 
@@ -254,7 +302,7 @@ Response `201`:
 **Xử lý tranh chấp — phần quan trọng nhất của service này:**
 
 Thứ tự xử lý:
-1. Kiểm tra người dùng đã đăng nhập, không phải ADMIN
+1. Kiểm tra người dùng đã đăng nhập với vai trò `PATIENT` hoặc `DOCTOR` và đã hoàn tất hồ sơ
 2. Kiểm tra khung giờ có tồn tại, chưa qua thời gian
 3. Thêm dòng `status = 'CONFIRMED'`
 4. Nếu bước 3 bị database từ chối (vi phạm unique partial index) → trả `409`, code `SLOT_TAKEN`
@@ -280,10 +328,43 @@ Lỗi `404` nếu không tồn tại hoặc không thuộc về người đang �
 Chỉ người sở hữu lịch mới được hủy. Body và `reason` có thể bỏ trống. Chuyển trạng thái sang `CANCELLED`, ghi event trong cùng giao dịch. Lịch không tồn tại hoặc không thuộc người gọi đều trả `404`.
 
 Lỗi `409` code `ALREADY_CANCELLED` nếu đã hủy rồi.
+Lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Lịch có thông tin chi nhánh trả `branch` (`id`, `name`) và `checked_in_at`. Lịch cũ thiếu chi nhánh trả `branch: null`.
+
+### GET `/api/booking/reception/appointments`
+
+Chỉ `RECEPTIONIST`. Chi nhánh lấy từ Auth theo tài khoản đang đăng nhập. Trả lịch đã xác nhận trong ngày theo UTC+7, phân trang; lọc `status=EXPECTED` hoặc `status=CHECKED_IN`. Mỗi mục có mã lịch, mã chi nhánh, giờ hẹn, giờ tiếp đón, tên bác sĩ và tên bệnh nhân nếu có. Không trả email hoặc ghi chú khám. Lịch cũ chưa gắn chi nhánh không xuất hiện.
+
+### PUT `/api/booking/reception/appointments/{appointment_id}/check-in`
+
+Chỉ `RECEPTIONIST` đúng chi nhánh. Nhận lịch `CONFIRMED` vào ngày khám theo UTC+7. Trả `200` với mục lịch và `checked_in_at`; gửi lại trả cùng thời điểm, kể cả đã qua ngày. Sai chi nhánh trả `404`; lịch chưa đủ điều kiện trả `409 CHECK_IN_NOT_ELIGIBLE`. Check-in giữ trạng thái `CONFIRMED` và không giải phóng suất.
 
 ### GET `/api/booking/doctors/{doctor_id}/schedule`
 
-Lịch của một bác sĩ, nhóm theo ngày.
+Chỉ tài khoản `DOCTOR` được liên kết với hồ sơ đang hoạt động mới xem được lịch.
+Vai trò khác nhận `403`. Hồ sơ không tồn tại, chưa liên kết hoặc thuộc bác sĩ khác đều trả `404 DOCTOR_NOT_FOUND`.
+Khi tạo hồ sơ qua `POST /api/catalog/doctors`, quản trị viên đặt `user_id` bằng UUID tài khoản `DOCTOR` trong Auth.
+
+`date_from` là ngày bắt đầu (`YYYY-MM-DD`, mặc định hôm nay theo giờ Việt Nam), `days` là số ngày (1–31, mặc định 7). API trả các lịch `CONFIRMED` theo giờ khám tăng dần, phân trang theo lịch hẹn (`page=1`, `limit=20`, tối đa 100), rồi nhóm các lịch trên trang theo ngày Việt Nam (UTC+7). `total` đếm lịch hẹn trong khoảng ngày, không đếm nhóm ngày. Một ngày có thể xuất hiện ở hai trang.
+
+```json
+{
+  "items": [{"date": "2027-02-02", "appointments": [{
+    "id": "uuid", "slot": {"id": "uuid", "start_time": "2027-02-02T02:00:00Z"},
+    "status": "CONFIRMED", "patient_name": "Nguyễn Văn Nam", "note": null
+  }]}],
+  "total": 1, "page": 1, "limit": 20
+}
+```
+
+`patient_name` có thể là `null` với lịch cũ chưa lưu tên. API không trả email bệnh nhân.
+
+### GET, PUT `/api/booking/appointments/{appointment_id}/rating`
+
+Chỉ chủ lịch với vai trò `PATIENT`. `GET` trả `{ "score": null }` khi chưa chấm; `PUT` nhận `{ "score": 5 }` với số nguyên từ 1 đến 5. Chỉ nhận lịch `CONFIRMED` có thời gian khám đã qua. Không đủ điều kiện trả `409 RATING_NOT_ELIGIBLE`; không sở hữu lịch trả `404`. Gửi lại cùng điểm trả `200`; đổi điểm đã gửi trả `409 RATING_ALREADY_SUBMITTED`.
+
+### GET `/api/booking/doctors/{doctor_id}/ratings`
+
+Trả thống kê công khai `{ "average": 4.5, "count": 2 }`. Khi chưa có lượt đánh giá đủ điều kiện, trả `{ "average": null, "count": 0 }`. Không trả danh tính hoặc mã lịch hẹn.
 
 ---
 
@@ -401,14 +482,16 @@ Booking gửi đối tượng trên dưới dạng JSON trong trường `event` 
 
 ## Định dạng token
 
-Header JWT chứa:
+Payload JWT chứa:
 
 | Trường | Nội dung |
 |---|---|
 | `sub` | id người dùng (uuid) |
-| `role` | `PATIENT` / `DOCTOR` / `ADMIN` |
-| `exp` | hết hạn sau 1 giờ |
-| `iat` | thời điểm phát |
+| `id` | bản sao của `sub` để tương thích |
+| `role` | `PATIENT`, `DOCTOR`, `ADMIN` hoặc `RECEPTIONIST` |
+| `email` | email đăng nhập |
+| `profile_complete` | trạng thái hoàn tất hồ sơ; lễ tân và quản trị được miễn |
+| `exp` | thời điểm hết hạn; khi lưu hồ sơ, token mới giữ thời hạn cũ |
 
 Khóa ký đọc từ biến môi trường, không viết trong code.
 
