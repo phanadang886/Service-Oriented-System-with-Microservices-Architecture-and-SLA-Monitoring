@@ -164,6 +164,12 @@ export function submitRating(id, score) {
   });
 }
 
+export function submitReview(review) {
+  return apiRequest('/booking/reviews', {
+    method: 'POST', body: JSON.stringify(review),
+  });
+}
+
 export function fetchQuestions(page, signal, limit = 10) {
   return apiRequest(`/catalog/questions?page=${page}&limit=${limit}`, { signal });
 }

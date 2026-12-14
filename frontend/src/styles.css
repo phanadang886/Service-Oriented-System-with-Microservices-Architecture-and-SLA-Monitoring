@@ -603,6 +603,11 @@ html:has(dialog[open]) { overflow: hidden; }
 .rating-input label { cursor: pointer; padding: 8px; min-height: 40px; }
 .rating-input input { accent-color: var(--primary); }
 .dialog__panel--rating { max-width: 520px; }
+.review-form { display: grid; gap: 18px; max-width: 680px; }
+.review-score { margin: 0; }
+.review-stars { display: flex; gap: 4px; margin-top: 6px; }
+.review-star { border: 0; padding: 2px 5px; background: transparent; color: #b9c7c1; font-size: 34px; line-height: 1; }
+.review-star:hover:not(:disabled), .review-star--active { color: #e3a62b; }
 
 .colophon {
   padding: 20px 0;
