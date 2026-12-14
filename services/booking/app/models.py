@@ -14,6 +14,10 @@ appointments = Table(
     Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
     Column("snapshot", JSONB),
     Column("cancel_reason", Text),
+    Column("branch_id", Uuid),
+    Column("scheduled_at", DateTime(timezone=True)),
+    Column("checked_in_at", DateTime(timezone=True)),
+    Column("checked_in_by", Uuid),
 )
 
 outbox = Table(

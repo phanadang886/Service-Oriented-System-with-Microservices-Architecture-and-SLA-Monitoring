@@ -516,6 +516,14 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 | Thông tin cá nhân | Người đăng nhập xem email, vai trò và sửa họ tên của mình. |
 | Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
 
+### 12.2 Mở rộng nghiệp vụ phòng khám
+
+Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau.
+
+Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Email giữ nguyên; các trường mới chỉ đọc, ghi qua Auth. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
+
+Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
+
 ## 13. Rủi ro
 
 | Rủi ro | Cách xử lý |

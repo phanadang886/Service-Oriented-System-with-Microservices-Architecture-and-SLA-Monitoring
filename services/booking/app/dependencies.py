@@ -4,7 +4,8 @@ from uuid import UUID
 
 import httpx
 from fastapi import Request
-from pydantic import AwareDatetime, BaseModel, Field, ValidationError
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, ValidationError
+from typing import Annotated
 
 from services.common.errors import AppException
 
@@ -18,6 +19,8 @@ class SlotDetails(BaseModel):
     department_name: str
     price: int
     doctor_user_id: UUID | None = None
+    branch_id: UUID
+    branch_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 
 
 class PatientDetails(BaseModel):
@@ -96,6 +99,8 @@ async def booking_snapshot(request: Request, doctor_id: UUID, slot_id: UUID) -> 
         "doctor_name": slot.doctor_name,
         "department_name": slot.department_name,
         "price": slot.price,
+        "branch_id": str(slot.branch_id),
+        "branch_name": slot.branch_name,
         "doctor_user_id": str(slot.doctor_user_id) if slot.doctor_user_id else None,
         "patient_name": patient.full_name,
         "patient_email": patient.email,

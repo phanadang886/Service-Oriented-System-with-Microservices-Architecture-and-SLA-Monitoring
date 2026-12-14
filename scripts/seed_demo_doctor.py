@@ -11,6 +11,7 @@ import httpx
 import psycopg
 
 from seed import ROOT, clear_catalog_cache, database_url
+from demo_profile import demo_profile
 
 
 def demo_url(key: str, port: int) -> str:
@@ -48,9 +49,13 @@ def main() -> None:
         if login.status_code == 401:
             gateway.post("/api/auth/register", json={**body, "role": "DOCTOR", "full_name": credentials["full_name"]}).raise_for_status()
             login = gateway.post("/api/auth/login", json=body)
-        account = login.raise_for_status().json()["user"]
+        session = login.raise_for_status().json()
+        account = session["user"]
         if account["role"] != "DOCTOR":
             raise SystemExit("The saved account does not have the DOCTOR role.")
+        if not account["profile_complete"]:
+            gateway.put("/api/auth/me/profile", json=demo_profile(credentials["full_name"]),
+                        headers={"Authorization": "Bearer " + session["access_token"]}).raise_for_status()
         catalog.execute(
             "INSERT INTO doctors (id, user_id, department_id, full_name, title, price, is_active) "
             "VALUES (%s, %s, %s, %s, 'Hồ sơ thử nghiệm', 200000, true) ON CONFLICT (id) DO NOTHING",

@@ -48,6 +48,7 @@ services:
       ALEMBIC_CONFIG: /workspace/services/auth/alembic.ini
       ALEMBIC_DB_HOST: postgres
       AUTH_DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${AUTH_DB_NAME}
+      CATALOG_INTERNAL_URL: ${CATALOG_INTERNAL_URL:-http://catalog-service:8002}
       JWT_SECRET_KEY: ${JWT_SECRET}
       JWT_ALGORITHM: ${JWT_ALGORITHM}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_EXPIRE_MINUTES}

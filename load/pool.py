@@ -25,6 +25,11 @@ import psycopg
 from dotenv import load_dotenv
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from scripts.demo_profile import demo_profile
+
 load_dotenv(ROOT / ".env")
 
 LOAD_PASSWORD = "LoadPass123!"
@@ -142,9 +147,13 @@ def ensure_users(base_url: str, count: int, prefix: str) -> list[dict]:
     users = []
     for index in range(count):
         email = f"{prefix}{index:03d}@load.example.com"
+        name = f"Load User {index:03d}"
         register_with_backoff(base_url, {
-            "email": email, "password": LOAD_PASSWORD, "full_name": f"Load User {index:03d}", "role": "PATIENT",
+            "email": email, "password": LOAD_PASSWORD, "full_name": name, "role": "PATIENT",
         })
+        session = api(base_url, "POST", "/api/auth/login", {"email": email, "password": LOAD_PASSWORD})
+        if not session["user"]["profile_complete"]:
+            api(base_url, "PUT", "/api/auth/me/profile", demo_profile(name), session["access_token"])
         users.append({"email": email, "password": LOAD_PASSWORD})
     return users
 

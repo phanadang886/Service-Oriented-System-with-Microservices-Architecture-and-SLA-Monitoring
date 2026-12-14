@@ -17,9 +17,9 @@ from services.common.schemas import CurrentUser, PaginationResponse
 
 router = APIRouter(prefix="/api/catalog/questions", tags=["Doctor questions"])
 DB = Annotated[AsyncSession, Depends(get_db)]
-Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"]))]
-DoctorUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR"]))]
-Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"]))]
+Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
+DoctorUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
+Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
 
 
 class QuestionCreate(BaseModel):

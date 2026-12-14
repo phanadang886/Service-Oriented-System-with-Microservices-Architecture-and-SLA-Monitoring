@@ -15,7 +15,7 @@ from services.booking.app.models import appointments
 
 
 def bearer(user_id, role="PATIENT"):
-    token, _ = create_access_token(str(user_id), role, "rating-demo@example.com")
+    token, _ = create_access_token(str(user_id), role, "rating-demo@example.com", profile_complete=True)
     return {"Authorization": f"Bearer {token}"}
 
 

@@ -36,6 +36,8 @@ async def test_booking_smoke_checks_persisted_notifications(cancel_status):
             logins += 1
             user = first if logins == 1 else second
             return httpx.Response(200, json={"access_token": user})
+        if path == "/api/auth/me/profile" and request.method == "PUT":
+            return httpx.Response(200, json={"session": {"access_token": token.removeprefix("Bearer ")}})
         if path == "/api/booking/appointments":
             bookings += 1
             if bookings == 4:

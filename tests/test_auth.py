@@ -3,14 +3,14 @@ import pytest_asyncio
 from datetime import datetime, timezone, timedelta
 import jwt
 import bcrypt
-from httpx import AsyncClient, ASGITransport
+from httpx import AsyncClient, ASGITransport, MockTransport, Response
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.pool import StaticPool
 from sqlalchemy import select
 
 from services.auth.app.main import app
 from services.auth.app.database import Base, get_db
-from services.auth.app.models import User
+from services.auth.app.models import RoleEnum, User
 from services.auth.app.config import settings
 from services.common.auth import require_role, get_current_user
 from services.common.schemas import CurrentUser
@@ -36,6 +36,81 @@ async def test_edit_own_name_cannot_change_role_or_email():
         assert (await client.get("/api/auth/me", headers=headers)).json() == result.json()
 
 TEST_DATABASE_URL = "sqlite+aiosqlite:///:memory:"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", ["PATIENT", "DOCTOR"])
+async def test_personal_profile_is_required_and_renews_token(role):
+    email = f"onboarding-{role.lower()}@example.com"
+    credentials = {"email": email, "password": "Onboarding123!"}
+    form = {"full_name": "Tên thử", "date_of_birth": "1995-01-12", "phone": "+84901234567",
+            "gender": "PREFER_NOT_TO_SAY", "province": "Hà Nội", "ward": "Cầu Giấy", "address": "Địa chỉ thử nghiệm"}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.post("/api/auth/register", json={**credentials, "full_name": "Tên thử", "role": role})).status_code == 201
+        session = (await client.post("/api/auth/login", json=credentials)).raise_for_status().json()
+        original = jwt.decode(session["access_token"], settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        assert original.get("profile_complete") is False
+        headers = {"Authorization": "Bearer " + session["access_token"]}
+        path = "/api/auth/me/profile"
+        initial = (await client.get(path, headers=headers)).raise_for_status()
+        assert initial.headers["Cache-Control"] == "no-store"
+        assert initial.json()["date_of_birth"] is None
+        assert initial.json()["email"] == email
+        for invalid in ({"ward": " "}, {"date_of_birth": "2999-01-01"}, {"phone": "abc"}, {"role": "ADMIN"}):
+            assert (await client.put(path, headers=headers, json={**form, **invalid})).status_code == 422
+        saved = (await client.put(path, headers=headers, json=form)).raise_for_status().json()
+        assert saved["profile"]["phone"] == "0901234567"
+        assert saved["profile"]["profile_complete"] is True
+        renewed = jwt.decode(saved["session"]["access_token"], settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
+        assert renewed["profile_complete"] is True
+        assert renewed["exp"] == original["exp"]
+        assert "phone" not in renewed and "date_of_birth" not in renewed
+        me = (await client.get("/api/auth/me", headers=headers)).json()
+        assert me["profile_complete"] is True and "phone" not in me
+
+
+@pytest.mark.asyncio
+async def test_receptionist_requires_admin_provisioning(monkeypatch):
+    from uuid import uuid4
+
+    branch = str(uuid4())
+    account = {"email": "staff-reception@example.com", "password": "Reception123!", "full_name": "Reception"}
+    def catalog(request):
+        return Response(200, json={"id": branch}) if request.url.path.endswith("/" + branch) else Response(404)
+
+    async with (AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client,
+                AsyncClient(transport=MockTransport(catalog)) as catalog_client):
+        monkeypatch.setattr(app.state, "catalog_http", catalog_client, raising=False)
+        assert (await client.post("/api/auth/register", json={**account, "role": "RECEPTIONIST"})).status_code == 422
+        url = "/api/auth/receptionists"
+        assert (await client.post(url, json={**account, "branch_id": branch})).status_code == 401
+        patient, _ = create_access_token(str(uuid4()), "PATIENT", "patient@example.com")
+        assert (await client.post(url, headers={"Authorization": f"Bearer {patient}"},
+                                  json={**account, "branch_id": branch})).status_code == 403
+        admin_id = str(uuid4())
+        admin, _ = create_access_token(admin_id, "ADMIN", "admin@example.com")
+        denied = await client.post(url, headers={"Authorization": f"Bearer {admin}"},
+                                   json={**account, "branch_id": branch})
+        assert denied.status_code == 403
+        async with TestingSessionLocal.begin() as db:
+            db.add(User(id=admin_id, email="admin@example.com", hashed_password="unused", full_name="Admin", role=RoleEnum.PATIENT))
+        denied = await client.post(url, headers={"Authorization": f"Bearer {admin}"},
+                                   json={**account, "branch_id": branch})
+        assert denied.status_code == 403
+        async with TestingSessionLocal.begin() as db:
+            stored = await db.get(User, admin_id)
+            stored.role = RoleEnum.ADMIN
+        missing = await client.post(url, headers={"Authorization": f"Bearer {admin}"},
+                                    json={**account, "branch_id": str(uuid4())})
+        assert missing.status_code == 404
+        assert missing.json()["code"] == "BRANCH_NOT_FOUND"
+        created = await client.post(url, headers={"Authorization": f"Bearer {admin}"}, json={**account, "branch_id": branch})
+        assert created.status_code == 201, created.text
+        assert created.json()["branch_id"] == branch
+        login = await client.post("/api/auth/login", json={"email": account["email"], "password": account["password"]})
+        assert login.json()["user"]["role"] == "RECEPTIONIST"
+        info = await client.get("/api/auth/me", headers={"Authorization": "Bearer " + login.json()["access_token"]})
+        assert info.json()["branch_id"] == branch
 
 test_engine = create_async_engine(
     TEST_DATABASE_URL,

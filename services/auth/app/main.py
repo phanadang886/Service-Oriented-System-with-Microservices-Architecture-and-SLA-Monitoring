@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import httpx
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from prometheus_fastapi_instrumentator import Instrumentator
@@ -21,10 +22,12 @@ async def lifespan(app: FastAPI):
         await init_db()
     except Exception as e:
         print(f"[auth-service] DB init warning (sẽ dùng migration khi lên Docker): {e}")
-    try:
-        yield
-    finally:
-        await engine.dispose()
+    async with httpx.AsyncClient(timeout=2) as client:
+        app.state.catalog_http = client
+        try:
+            yield
+        finally:
+            await engine.dispose()
 
 
 app = FastAPI(

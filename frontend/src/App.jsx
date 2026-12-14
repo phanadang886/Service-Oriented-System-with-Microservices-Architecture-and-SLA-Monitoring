@@ -6,21 +6,24 @@ import LoginModal from './components/LoginModal';
 import MyAppointments from './components/MyAppointments';
 import DoctorProfile from './components/DoctorProfile';
 import DoctorQuestions from './components/DoctorQuestions';
-import PersonalProfile from './components/PersonalProfile';
+import PersonalProfile, { needsPersonalProfile } from './components/PersonalProfile';
 import RatingDialog from './components/RatingDialog';
+import Reception from './components/Reception';
 import { getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import './styles.css';
 
 export default function App() {
   const [user, setUser] = useState(() => getStoredUser());
   const [session, setSession] = useState(getSessionVersion);
-  const [activeTab, setActiveTab] = useState('doctors');
+  const [activeTab, setActiveTab] = useState(() => getStoredUser()?.role === 'RECEPTIONIST' ? 'reception' : 'doctors');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [doctorId, setDoctorId] = useState(null);
   const [questionDoctor, setQuestionDoctor] = useState(null);
   const [ratingAppointment, setRatingAppointment] = useState(null);
   const dialogTrigger = useRef(null);
+  const profileRequired = needsPersonalProfile(user) || needsPersonalProfile(getStoredUser());
+  const visibleTab = profileRequired ? 'account' : activeTab;
 
   useLayoutEffect(() => {
     if (!isAuthOpen && !selectedDoctor && !ratingAppointment && dialogTrigger.current) {
@@ -30,7 +33,7 @@ export default function App() {
   }, [isAuthOpen, selectedDoctor, ratingAppointment]);
 
   function navigate(tab) {
-    setActiveTab(tab);
+    setActiveTab(profileRequired ? 'account' : tab);
     setDoctorId(null);
     if (tab !== 'questions') setQuestionDoctor(null);
     document.getElementById('main-content')?.focus();
@@ -57,11 +60,26 @@ export default function App() {
     setUser(null);
     setSession(getSessionVersion());
     setRatingAppointment(null);
-    navigate('doctors');
+    setActiveTab('doctors');
+    setDoctorId(null);
+    setQuestionDoctor(null);
+    setSelectedDoctor(null);
   }
 
   function handleLoginSuccess() {
-    setUser(getStoredUser());
+    const signedInUser = getStoredUser();
+    setUser(signedInUser);
+    if (needsPersonalProfile(signedInUser)) {
+      setSelectedDoctor(null);
+      setQuestionDoctor(null);
+      setDoctorId(null);
+      setActiveTab('account');
+    } else if (signedInUser?.role === 'RECEPTIONIST') {
+      setSelectedDoctor(null);
+      setActiveTab('reception');
+    } else if (activeTab === 'reception') {
+      setActiveTab('doctors');
+    }
     if (user) setSelectedDoctor(null);
     setRatingAppointment(null);
     setSession(getSessionVersion());
@@ -86,35 +104,40 @@ export default function App() {
     <div className="app">
       <Navbar
         user={user}
-        activeTab={activeTab}
+        activeTab={visibleTab}
+        profileRequired={profileRequired}
         setActiveTab={navigate}
         onOpenAuth={openAuth}
         onLogout={handleLogout}
       />
 
       <main className="app__main" id="main-content" tabIndex={-1}>
-        {['doctors', 'prices'].includes(activeTab) && (
+        {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && (
+          <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />
+        )}
+        {['doctors', 'prices'].includes(visibleTab) && (
           <div hidden={Boolean(doctorId)}>
             <DoctorList key={activeTab} priceList={activeTab === 'prices'}
               onSelectDoctor={openBooking} onViewDoctor={openProfile} />
           </div>
         )}
-        {doctorId && <DoctorProfile doctorId={doctorId} onBack={() => {
+        {!profileRequired && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => {
           setDoctorId(null);
           document.getElementById('main-content')?.focus();
         }} onBook={openBooking} onAsk={doctor => {
           navigate('questions');
           setQuestionDoctor(doctor);
         }} />}
-        {activeTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor}
+        {visibleTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor}
           onSelect={setQuestionDoctor} onOpenAuth={openAuth} />}
-        {activeTab === 'account' && <PersonalProfile key={session} user={user} onOpenAuth={openAuth}
+        {visibleTab === 'account' && <PersonalProfile key={user?.id ?? 'guest'} user={user} required={profileRequired} onOpenAuth={openAuth}
           onUpdated={updated => {
             if (getStoredUser()?.id !== updated.id) return;
             setStoredUser(updated);
             setUser(updated);
+            setSession(getSessionVersion());
           }} />}
-        {activeTab === 'my-appointments' && (
+        {visibleTab === 'my-appointments' && (
           <MyAppointments
             key={session}
             user={user}
@@ -135,7 +158,7 @@ export default function App() {
         </div>
       </footer>
 
-      {selectedDoctor && <BookingModal
+      {!profileRequired && selectedDoctor && <BookingModal
         key={selectedDoctor.id}
         doctor={selectedDoctor}
         isOpen={!isAuthOpen}
@@ -148,7 +171,7 @@ export default function App() {
         }}
       />}
 
-      {ratingAppointment && <RatingDialog appointment={ratingAppointment} onClose={() => setRatingAppointment(null)}
+      {!profileRequired && ratingAppointment && <RatingDialog appointment={ratingAppointment} onClose={() => setRatingAppointment(null)}
         onOpenAuth={openAuth} />}
 
       {isAuthOpen && <LoginModal

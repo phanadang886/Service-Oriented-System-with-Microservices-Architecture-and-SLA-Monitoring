@@ -108,6 +108,19 @@ export async function getCurrentUser(signal) {
   return await apiRequest('/auth/me', { signal });
 }
 
+export function getPersonalProfile(signal) {
+  return apiRequest('/auth/me/profile', { signal, cache: 'no-store' });
+}
+
+export async function savePersonalProfile(profile) {
+  const result = await apiRequest('/auth/me/profile', { method: 'PUT', body: JSON.stringify(profile), cache: 'no-store' });
+  const previous = getStoredUser();
+  if (result.session.user.id !== previous?.id) throw new Error('Phiên đăng nhập không khớp.');
+  sessionVersion += 1;
+  saveSession({ token: result.session.access_token, user: result.session.user });
+  return result;
+}
+
 export async function updateProfile(full_name) {
   return apiRequest('/auth/me', { method: 'PATCH', body: JSON.stringify({ full_name }) });
 }
@@ -165,11 +178,26 @@ export function sendAnswer(id, answer) {
   });
 }
 
-export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false, signal } = {}) {
+export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false, branchId, signal } = {}) {
   const params = new URLSearchParams({ page: 1, limit: upcoming ? 1 : 100 });
   if (date) params.append('date', date);
   if (upcoming) params.append('upcoming', 'true');
+  if (branchId) params.set('branch_id', branchId);
   return await apiRequest(`/catalog/doctors/${doctor_id}/slots?${params.toString()}`, { signal });
+}
+
+export function fetchBranches(page = 1, signal) {
+  return apiRequest(`/catalog/branches?page=${page}&limit=100`, { signal });
+}
+
+export function fetchReceptionAppointments(page, status, signal) {
+  const params = new URLSearchParams({ page, limit: 20 });
+  if (status) params.set('status', status);
+  return apiRequest(`/booking/reception/appointments?${params}`, { signal });
+}
+
+export function checkInAppointment(id) {
+  return apiRequest(`/booking/reception/appointments/${encodeURIComponent(id)}/check-in`, { method: 'PUT' });
 }
 
 // ---------------------------------------------

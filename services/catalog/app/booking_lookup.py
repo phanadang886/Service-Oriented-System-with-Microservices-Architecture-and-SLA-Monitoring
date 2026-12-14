@@ -74,6 +74,7 @@ async def booking_slot(doctor_id: UUID, slot_id: UUID, db: AsyncSession = Depend
     slot, doctor_name, price, user_id, department_name = row
     return {
         "slot_id": slot.id, "start_time": slot.start_time, "end_time": slot.end_time, "is_available": slot.is_available,
+        "branch_id": slot.branch_id, "branch_name": slot.branch.name,
         "doctor_name": doctor_name, "department_name": department_name,
         "price": price, "doctor_user_id": user_id,
     }

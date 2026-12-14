@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict
 from redis.exceptions import RedisError
 from sqlalchemy import func, select, update
 
-from services.common.auth import get_current_user, require_role
+from services.common.auth import require_completed_profile, require_role
 from services.common.errors import AppException
 from services.common.schemas import CurrentUser, PaginationResponse
 from services.notification.app.models import DeadLetterEvent, Notification
@@ -45,7 +45,7 @@ async def logs(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
     event_type: str | None = None,
-    user: CurrentUser = Depends(get_current_user),
+    user: CurrentUser = Depends(require_completed_profile),
 ):
     filters = [Notification.deleted_at.is_(None)]
     if user.role != "ADMIN":

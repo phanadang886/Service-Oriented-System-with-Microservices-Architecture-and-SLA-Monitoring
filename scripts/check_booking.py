@@ -9,6 +9,11 @@ from uuid import uuid4
 
 import httpx
 
+if __package__:
+    from .demo_profile import demo_profile
+else:
+    from demo_profile import demo_profile
+
 
 async def verify_booking(http: httpx.AsyncClient) -> None:
     async def request(method: str, path: str, status: int, **kwargs):
@@ -20,7 +25,9 @@ async def verify_booking(http: httpx.AsyncClient) -> None:
         credentials = {"email": f"week2-{uuid4().hex}@example.com", "password": secrets.token_urlsafe(24)}
         await request("POST", "/api/auth/register", 201, json={**credentials, "full_name": "Booking Smoke Test"})
         login = await request("POST", "/api/auth/login", 200, json=credentials)
-        return {"Authorization": f"Bearer {login.json()['access_token']}"}
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+        saved = await request("PUT", "/api/auth/me/profile", 200, headers=headers, json=demo_profile("Booking Smoke Test"))
+        return {"Authorization": "Bearer " + saved.json()["session"]["access_token"]}
 
     doctors = (await request("GET", "/api/catalog/doctors?limit=2", 200)).json()["items"]
     doctor_id = doctors[0]["id"]

@@ -1,16 +1,18 @@
 from datetime import date, datetime, time, timezone
+from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, func, and_
 from sqlalchemy.orm import selectinload
+from sqlalchemy.exc import IntegrityError
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import valid_doctor_accounts
-from services.catalog.app.models import Department, Doctor, TimeSlot
+from services.catalog.app.doctor_accounts import ensure_current_admin, valid_doctor_accounts
+from services.catalog.app.models import Branch, DEFAULT_BRANCH_ID, Department, Doctor, TimeSlot
 from services.catalog.app.schemas import (
     DepartmentOut, DepartmentCreate,
     DoctorOut, DoctorCreate, DoctorProfile,
-    SlotOut, SlotCreate
+    BranchCreate, BranchOut, SlotOut, SlotCreate
 )
 from services.catalog.app.redis_client import get_cache, set_cache, invalidate_catalog_cache
 from services.common.errors import AppException
@@ -18,6 +20,38 @@ from services.common.schemas import PaginationResponse, CurrentUser
 from services.common.auth import require_role
 
 router = APIRouter(prefix="/api/catalog", tags=["Catalog"])
+
+
+@router.get("/branches", response_model=PaginationResponse[BranchOut])
+async def list_branches(page: int = Query(1, ge=1, le=10000), limit: int = Query(20, ge=1, le=100),
+                        db: AsyncSession = Depends(get_db)):
+    total = await db.scalar(select(func.count()).select_from(Branch))
+    items = await db.scalars(select(Branch).order_by(Branch.name, Branch.id).offset((page - 1) * limit).limit(limit))
+    return {"items": items.all(), "total": total, "page": page, "limit": limit}
+
+
+@router.get("/branches/{branch_id}", response_model=BranchOut)
+async def get_branch(branch_id: UUID, db: AsyncSession = Depends(get_db)):
+    branch = await db.get(Branch, str(branch_id))
+    if branch is None:
+        raise AppException(404, "Không tìm thấy chi nhánh", "BRANCH_NOT_FOUND")
+    return branch
+
+
+@router.post("/branches", response_model=BranchOut, status_code=201)
+async def create_branch(body: BranchCreate, request: Request, user: CurrentUser = Depends(require_role(["ADMIN"])),
+                        db: AsyncSession = Depends(get_db)):
+    await ensure_current_admin(request, user)
+    branch = Branch(**body.model_dump())
+    db.add(branch)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if await db.scalar(select(Branch.id).where(Branch.name == body.name)):
+            raise AppException(409, "Tên chi nhánh đã tồn tại", "BRANCH_EXISTS") from None
+        raise
+    return branch
 
 
 # -------------------------------------------------------------
@@ -212,6 +246,7 @@ async def list_doctor_slots(
     doctor_id: str,
     slot_date: date | None = Query(None, alias="date", description="Lọc theo ngày khám (YYYY-MM-DD)"),
     upcoming: bool = Query(False, description="Chỉ lấy khung giờ tương lai mà bác sĩ mở"),
+    branch_id: UUID | None = None,
     page: int = Query(1, ge=1, description="Số trang"),
     limit: int = Query(50, ge=1, le=100, description="Số lượng mỗi trang"),
     db: AsyncSession = Depends(get_db)
@@ -226,13 +261,15 @@ async def list_doctor_slots(
             code="DOCTOR_NOT_FOUND"
         )
 
-    cache_key = f"catalog:slots:{doctor_id}:{slot_date or 'all'}:{page}:{limit}"
+    cache_key = f"catalog:slots:{doctor_id}:v2:{branch_id or 'all'}:{slot_date or 'all'}:{page}:{limit}"
     if not upcoming:
         cached = await get_cache(cache_key)
         if cached:
             return cached
 
     filters = [TimeSlot.doctor_id == doctor_id]
+    if branch_id is not None:
+        filters.append(TimeSlot.branch_id == str(branch_id))
     if upcoming:
         filters.extend([TimeSlot.start_time > datetime.now(timezone.utc), TimeSlot.is_available.is_(True)])
     if slot_date:
@@ -284,6 +321,9 @@ async def create_doctor_slot(
             code="INVALID_TIME_RANGE"
         )
 
+    selected_branch = str(body.branch_id) if body.branch_id else DEFAULT_BRANCH_ID
+    branch = await get_branch(UUID(selected_branch), db)
+
     # 3. Kiểm tra chồng lấn khung giờ (SRS FR-2.5)
     overlap_stmt = select(TimeSlot).where(
         and_(
@@ -306,12 +346,19 @@ async def create_doctor_slot(
 
     slot = TimeSlot(
         doctor_id=doctor_id,
+        branch=branch,
         start_time=body.start_time,
         end_time=body.end_time,
         is_available=True
     )
     db.add(slot)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        if getattr(exc.orig, "sqlstate", None) == "23P01":
+            raise AppException(409, "Khung giờ này bị chồng lấn với khung giờ đã có của bác sĩ", "SLOT_OVERLAP") from None
+        raise
     await db.refresh(slot)
 
     await invalidate_catalog_cache(f"catalog:slots:{doctor_id}:*")

@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import create_async_engine
+from scripts.demo_profile import demo_profile
 
 
 @pytest.mark.asyncio
@@ -69,7 +70,9 @@ async def test_two_patients_contend_for_one_slot():
             assert register.status_code == 201, register.text
             login = await client.post("/api/auth/login", json=credentials)
             assert login.status_code == 200, login.text
-            headers.append({"Authorization": f"Bearer {login.json()['access_token']}"})
+            signed_in = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            saved = await client.put("/api/auth/me/profile", headers=signed_in, json=demo_profile("Booking test"))
+            headers.append({"Authorization": "Bearer " + saved.raise_for_status().json()["session"]["access_token"]})
 
         responses = await asyncio.gather(*(
             client.post(
@@ -106,7 +109,9 @@ async def test_doctor_schedule_uses_catalog_ownership_and_local_slot_dates():
             assert reply.status_code == 201, reply.text
             login = await client.post("/api/auth/login", json=credentials)
             assert login.status_code == 200, login.text
-            return reply.json()["id"], {"Authorization": f"Bearer {login.json()['access_token']}"}
+            session = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            saved = await client.put("/api/auth/me/profile", headers=session, json=demo_profile("Schedule test"))
+            return reply.json()["id"], {"Authorization": "Bearer " + saved.raise_for_status().json()["session"]["access_token"]}
 
         owner, owner_headers = await register("DOCTOR")
         _, other_headers = await register("DOCTOR")

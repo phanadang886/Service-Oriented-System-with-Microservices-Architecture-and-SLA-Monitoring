@@ -34,7 +34,8 @@ async def get_current_user(
                 detail="Token không chứa đủ thông tin định danh",
                 code="INVALID_TOKEN"
             )
-        return CurrentUser(id=str(user_id), role=role, email=email)
+        return CurrentUser(id=str(user_id), role=role, email=email,
+                           profile_complete=payload.get("profile_complete") is True, expires_at=payload.get("exp"))
     except jwt.ExpiredSignatureError:
         raise AppException(
             status_code=401,
@@ -49,7 +50,13 @@ async def get_current_user(
         )
 
 
-def require_role(allowed_roles: List[str]):
+def require_completed_profile(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
+    if current_user.role in ("PATIENT", "DOCTOR") and not current_user.profile_complete:
+        raise AppException(403, "Hoàn tất thông tin cá nhân để tiếp tục", "PROFILE_INCOMPLETE")
+    return current_user
+
+
+def require_role(allowed_roles: List[str], *, complete_profile: bool = False):
     async def role_checker(current_user: CurrentUser = Depends(get_current_user)) -> CurrentUser:
         if current_user.role not in allowed_roles:
             raise AppException(
@@ -57,5 +64,5 @@ def require_role(allowed_roles: List[str]):
                 detail="Bạn không có quyền thực hiện thao tác này",
                 code="FORBIDDEN"
             )
-        return current_user
+        return require_completed_profile(current_user) if complete_profile else current_user
     return role_checker

@@ -477,6 +477,8 @@ html:has(dialog[open]) { overflow: hidden; }
 .feature-footnote { margin-top: 16px; }
 .feature-score { color: var(--primary); font-size: 24px; }
 .feature-form, .feature-stack { display: grid; gap: 16px; }
+.profile-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; }
+.profile-field--wide { grid-column: 1 / -1; }
 .feature-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .question-list { list-style: none; margin: 0; padding: 0; }
 .question-thread { display: grid; gap: 8px; }
@@ -527,6 +529,7 @@ html:has(dialog[open]) { overflow: hidden; }
 }
 
 @media (max-width: 640px) {
+  .profile-fields { grid-template-columns: 1fr; }
   .shell { padding: 0 20px; }
   .shell.page-block { padding-top: 24px; }
   .shell.intro__inner { padding-block: 24px; }

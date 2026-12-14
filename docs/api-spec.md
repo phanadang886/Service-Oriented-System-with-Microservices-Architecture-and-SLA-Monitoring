@@ -138,11 +138,30 @@ Response `200`: giống hình người dùng ở `register`.
 
 Thay đổi tên hiển thị của tài khoản đang đăng nhập: `{ "full_name": "Nguyễn Văn Nam" }`. Tên được bỏ khoảng trắng đầu/cuối và phải dài 2–255 ký tự. Không chấp nhận trường khác. Trả `200` cùng cấu trúc với `GET /me`.
 
+### GET, PUT `/api/auth/me/profile`
+
+- `GET` đọc hồ sơ riêng tư của chính tài khoản đang đăng nhập. Trường chưa có trả `null`; email đăng nhập dùng lại từ tài khoản. Phản hồi có `Cache-Control: no-store`.
+- `PUT` dành cho `PATIENT` và `DOCTOR`. Gửi đủ `full_name`, `date_of_birth` (`YYYY-MM-DD`), `phone` (số di động Việt Nam, nhận `0` hoặc `+84`), `gender` (`MALE`, `FEMALE`, `OTHER`, `PREFER_NOT_TO_SAY`), `province`, `ward`, `address`. Không gửi email, vai trò hoặc mã người dùng.
+- Trả `200` với `{profile, session}`. `session` có cùng cấu trúc với đăng nhập: JWT mới giữ thời hạn cũ và mang `profile_complete: true`. JWT không chứa các trường hồ sơ mới. `GET /me` và đăng nhập cũng trả trạng thái hoàn tất nhưng không trả các trường riêng tư mới.
+- Lịch cá nhân, đặt/hủy lịch, lịch bác sĩ, đánh giá, hỏi đáp và thông báo cá nhân trả `403 PROFILE_INCOMPLETE` nếu JWT bệnh nhân hoặc bác sĩ chưa có `profile_complete: true`. API công khai vẫn đọc được. Lễ tân và quản trị dùng hồ sơ tài khoản đã được cấp, không bị chặn bởi bước này.
+
+### POST `/api/auth/receptionists`
+
+Chỉ `ADMIN` được cấp tài khoản `RECEPTIONIST` bằng `email`, `password`, `full_name` và `branch_id` (UUID chi nhánh). Auth xác minh chi nhánh qua Catalog. Trả `201` với hồ sơ tài khoản, `404 BRANCH_NOT_FOUND` nếu chi nhánh không tồn tại, `409 EMAIL_EXISTS` nếu trùng email hoặc `503 DEPENDENCY_UNAVAILABLE` nếu không xác minh được. Đăng ký công khai không cấp vai trò lễ tân. Đăng nhập và `/me` trả `branch_id` của lễ tân; các vai trò khác nhận `null`.
+
 ---
 
 ## Service 2 — Catalog
 
 Cổng 8002. Phụ trách: **người Thành**. Đọc nhiều, có cache Redis.
+
+### GET `/api/catalog/branches`, GET `/api/catalog/branches/{branch_id}`
+
+API công khai. Danh sách phân trang; chi tiết trả `id`, `name` và `address` (có thể `null`). Mã chi nhánh không tồn tại trả `404 BRANCH_NOT_FOUND`.
+
+### POST `/api/catalog/branches`
+
+Chỉ `ADMIN`. Nhận `name` và `address` tùy chọn. Trả `201`; tên đã có trả `409 BRANCH_EXISTS`.
 
 ### GET `/api/catalog/departments`
 
@@ -191,7 +210,7 @@ Catalog xác minh liên kết qua `POST /internal/catalog/doctor-accounts` trong
 
 ### GET `/api/catalog/doctors/{doctor_id}/slots`
 
-Trả về các khung giờ còn trống.
+Trả các khung giờ công bố, kèm `branch` (`id`, `name`, `address`). Dùng `branch_id` để lọc theo chi nhánh.
 
 ```json
 {
@@ -231,6 +250,7 @@ Trả về các khung giờ còn trống.
 ```
 
 Lỗi `409` nếu khung giờ chồng lấn, code `SLOT_OVERLAP`.
+Có thể truyền `branch_id`; nếu bỏ qua, slot thuộc **Chi nhánh chính**. Một bác sĩ không thể mở hai ca chồng giờ ở hai chi nhánh.
 
 ### GET, POST `/api/catalog/questions`
 
@@ -302,6 +322,15 @@ Lỗi `404` nếu không tồn tại hoặc không thuộc về người đang �
 Chỉ người sở hữu lịch mới được hủy. Body và `reason` có thể bỏ trống. Chuyển trạng thái sang `CANCELLED`, ghi event trong cùng giao dịch. Lịch không tồn tại hoặc không thuộc người gọi đều trả `404`.
 
 Lỗi `409` code `ALREADY_CANCELLED` nếu đã hủy rồi.
+Lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Lịch có thông tin chi nhánh trả `branch` (`id`, `name`) và `checked_in_at`. Lịch cũ thiếu chi nhánh trả `branch: null`.
+
+### GET `/api/booking/reception/appointments`
+
+Chỉ `RECEPTIONIST`. Chi nhánh lấy từ Auth theo tài khoản đang đăng nhập. Trả lịch đã xác nhận trong ngày theo UTC+7, phân trang; lọc `status=EXPECTED` hoặc `status=CHECKED_IN`. Mỗi mục có mã lịch, mã chi nhánh, giờ hẹn, giờ tiếp đón, tên bác sĩ và tên bệnh nhân nếu có. Không trả email hoặc ghi chú khám. Lịch cũ chưa gắn chi nhánh không xuất hiện.
+
+### PUT `/api/booking/reception/appointments/{appointment_id}/check-in`
+
+Chỉ `RECEPTIONIST` đúng chi nhánh. Nhận lịch `CONFIRMED` vào ngày khám theo UTC+7. Trả `200` với mục lịch và `checked_in_at`; gửi lại trả cùng thời điểm, kể cả đã qua ngày. Sai chi nhánh trả `404`; lịch chưa đủ điều kiện trả `409 CHECK_IN_NOT_ELIGIBLE`. Check-in giữ trạng thái `CONFIRMED` và không giải phóng suất.
 
 ### GET `/api/booking/doctors/{doctor_id}/schedule`
 

@@ -23,8 +23,8 @@ from services.common.schemas import CurrentUser, PaginationResponse
 
 router = APIRouter(prefix="/api/booking", tags=["Booking"])
 DB = Annotated[AsyncSession, Depends(get_db)]
-User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"]))]
-Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"]))]
+User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
+Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
 CLINIC_TZ = timezone(timedelta(hours=7))
 
 
@@ -63,6 +63,8 @@ def public_appointment(row) -> dict:
         "slot": {"id": row["slot_id"], "start_time": snapshot.get("start_time"), "end_time": snapshot.get("end_time")},
         "status": row["status"], "note": row["note"], "created_at": row["created_at"],
         "cancel_reason": row["cancel_reason"],
+        "branch": {"id": row["branch_id"], "name": snapshot.get("branch_name")} if row["branch_id"] else None,
+        "checked_in_at": row["checked_in_at"],
     }
 
 
@@ -155,6 +157,8 @@ async def create_appointment(body: AppointmentCreate, request: Request, user: Us
             row = (await db.execute(insert(appointments).values(
                 id=uuid4(), patient_id=patient_id, doctor_id=body.doctor_id,
                 slot_id=body.slot_id, status="CONFIRMED", note=body.note, snapshot=snapshot,
+                branch_id=UUID(snapshot["branch_id"]),
+                scheduled_at=datetime.fromisoformat(snapshot["start_time"]),
             ).returning(appointments))).mappings().one()
             if datetime.fromisoformat(snapshot["start_time"]) <= datetime.now(timezone.utc):
                 raise AppException(409, "Khung giờ đã qua", "SLOT_EXPIRED")
@@ -203,6 +207,8 @@ async def cancel_appointment(appointment_id: UUID, request: Request, user: User,
         raise not_found()
     if existing["status"] == "CANCELLED":
         raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+    if existing["checked_in_at"] is not None:
+        raise AppException(409, "Không thể hủy lịch đã tiếp đón", "ALREADY_CHECKED_IN")
     snapshot = existing["snapshot"]
     if snapshot is None:
         # Seeded and pre-migration records did not store contact or slot details.
@@ -211,13 +217,16 @@ async def cancel_appointment(appointment_id: UUID, request: Request, user: User,
 
     async with db.begin():
         row = (await db.execute(update(appointments).where(
-            *criteria, appointments.c.status != "CANCELLED",
+            *criteria, appointments.c.status != "CANCELLED", appointments.c.checked_in_at.is_(None),
         ).values(status="CANCELLED", snapshot=snapshot, cancel_reason=body.reason if body else None)
             .returning(appointments))).mappings().one_or_none()
         if row is None:
             # Concurrent cancellations cannot both win the conditional update.
-            if await db.scalar(select(appointments.c.id).where(*criteria)) is None:
+            current = (await db.execute(select(appointments.c.checked_in_at).where(*criteria))).one_or_none()
+            if current is None:
                 raise not_found()
+            if current.checked_in_at is not None:
+                raise AppException(409, "Không thể hủy lịch đã tiếp đón", "ALREADY_CHECKED_IN")
             raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
         await enqueue(db, row, "appointment.cancelled", request.state.request_id)
     return public_appointment(row)

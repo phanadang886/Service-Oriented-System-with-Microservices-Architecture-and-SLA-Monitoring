@@ -1,16 +1,61 @@
-from fastapi import APIRouter, Depends, status
+import os
+
+import httpx
+from fastapi import APIRouter, Depends, Request, Response, status
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from services.auth.app.database import get_db
 from services.auth.app.models import User, RoleEnum
-from services.auth.app.schemas import ProfileUpdate, RegisterRequest, LoginRequest, UserResponse, TokenResponse, UserInToken
+from services.auth.app.schemas import (
+    BranchIdentity, LoginRequest, PersonalProfileSaved, PersonalProfileView, PersonalProfileWrite,
+    ProfileUpdate, ReceptionistCreate, RegisterRequest, TokenResponse, UserInToken, UserResponse,
+)
 from services.auth.app.security import hash_password, verify_password, create_access_token
 from services.common.errors import AppException
-from services.common.auth import get_current_user
+from services.common.auth import get_current_user, require_role
 from services.common.schemas import CurrentUser
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+
+
+@router.post("/receptionists", response_model=UserResponse, status_code=201)
+async def provision_receptionist(
+    body: ReceptionistCreate, request: Request, response: Response,
+    current_user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    role = select(User.role).where(User.id == current_user.id)
+    if await db.scalar(role) != RoleEnum.ADMIN:
+        raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
+    await db.rollback()
+    base = os.getenv("CATALOG_INTERNAL_URL", "http://catalog-service:8002").rstrip("/")
+    try:
+        branch = await request.app.state.catalog_http.get(
+            f"{base}/api/catalog/branches/{body.branch_id}", headers={"X-Request-ID": request.state.request_id},
+        )
+        if branch.status_code == 404:
+            raise AppException(404, "Không tìm thấy chi nhánh", "BRANCH_NOT_FOUND")
+        branch.raise_for_status()
+        if BranchIdentity.model_validate_json(branch.content).id != body.branch_id:
+            raise AppException(503, "Không xác minh được chi nhánh", "DEPENDENCY_UNAVAILABLE")
+    except (httpx.HTTPError, ValidationError) as exc:
+        raise AppException(503, "Không xác minh được chi nhánh", "DEPENDENCY_UNAVAILABLE") from exc
+    if await db.scalar(role.with_for_update(read=True)) != RoleEnum.ADMIN:
+        raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
+    user = User(email=body.email, full_name=body.full_name, hashed_password=hash_password(body.password),
+                role=RoleEnum.RECEPTIONIST, branch_id=str(body.branch_id))
+    db.add(user)
+    try:
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        if await db.scalar(select(User.id).where(User.email == body.email)):
+            raise AppException(409, "Email này đã được sử dụng", "EMAIL_EXISTS") from None
+        raise
+    return user
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -69,10 +114,16 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
         )
 
     # 3. Tạo JWT access token có hạn 1 giờ
+    return account_session(user)
+
+
+def account_session(user: User, expires_at: int | None = None) -> TokenResponse:
     access_token, expires_in = create_access_token(
         user_id=user.id,
         role=user.role.value if hasattr(user.role, "value") else str(user.role),
-        email=user.email
+        email=user.email,
+        profile_complete=user.profile_complete,
+        expires_at=expires_at,
     )
 
     return TokenResponse(
@@ -81,6 +132,8 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
         expires_in=expires_in,
         user=UserInToken(
             id=str(user.id),
+            branch_id=user.branch_id,
+            profile_complete=user.profile_complete,
             role=user.role.value if hasattr(user.role, "value") else str(user.role)
         )
     )
@@ -112,3 +165,25 @@ async def update_me(body: ProfileUpdate, current_user: CurrentUser = Depends(get
     user.full_name = body.full_name
     await db.commit()
     return user
+
+
+@router.get("/me/profile", response_model=PersonalProfileView)
+async def read_personal_profile(response: Response, current_user: CurrentUser = Depends(get_current_user),
+                                db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    return await get_me(current_user, db)
+
+
+@router.put("/me/profile", response_model=PersonalProfileSaved)
+async def save_personal_profile(body: PersonalProfileWrite, response: Response,
+                                current_user: CurrentUser = Depends(require_role(["PATIENT", "DOCTOR"])),
+                                db: AsyncSession = Depends(get_db)):
+    response.headers["Cache-Control"] = "no-store"
+    user = await get_me(current_user, db)
+    if user.role.value != current_user.role or current_user.expires_at is None:
+        raise AppException(401, "Đăng nhập lại để tiếp tục", "UNAUTHORIZED")
+    for name, value in body.model_dump().items():
+        setattr(user, name, value)
+    await db.commit()
+    return PersonalProfileSaved(profile=PersonalProfileView.model_validate(user),
+                                session=account_session(user, current_user.expires_at))

@@ -242,3 +242,17 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 - `node --test frontend/tests/session.test.js`: 2 ca đạt. Yêu cầu mới và phản hồi đang chờ đều bị từ chối nếu tài khoản đã đổi ở tab khác.
 - Build Vite thành công. Trên trình duyệt đã thử lọc phí, mở hồ sơ, mở hộp thoại đặt lịch, gửi câu hỏi và đọc phản hồi, sửa tên hiển thị, gửi điểm và xem điểm tổng hợp.
 - Các màn **Bảng giá**, **Hỏi bác sĩ** và **Cá nhân** không tràn ngang ở 320, 768, 1024 và 1440 px.
+
+## 14/12/2026 — Chặng 1 chi nhánh và tiếp đón
+
+- PostgreSQL áp dụng Auth revision `913aebf32a05`, Catalog revisions `008fcfd8e121` và `bcc9fe051634`, cùng Booking revision `0005`.
+- Kiểm thử tích hợp qua gateway xác nhận phân quyền lễ tân, lỗi chồng giờ giữa hai chi nhánh và kết quả khi tiếp đón cạnh tranh với hủy lịch theo cả hai thứ tự khóa.
+- Tài khoản lễ tân demo trên stack Docker `slo-panh-fresh` xem đúng **Chi nhánh chính**.
+- Đã kiểm tra trên trình duyệt: lễ tân đăng nhập, mở **Tiếp đón**, thấy lịch theo chi nhánh, xác nhận tiếp đón và tải lại vẫn thấy trạng thái `ĐÃ TIẾP ĐÓN`.
+- Check-in lặp giữ nguyên thời điểm; tài khoản lễ tân chi nhánh khác không xem/nhận lịch; lịch đã tiếp đón không hủy được.
+
+## 14/12/2026 — Hồ sơ bắt buộc sau đăng ký
+
+- PostgreSQL áp dụng Auth revision `a3f89d5681c0`. `pytest` đạt 73 ca, không bỏ qua, trên stack Docker riêng. Backend từ chối lịch cá nhân với mã `PROFILE_INCOMPLETE` trước khi hoàn tất hồ sơ. Token nhận sau khi lưu hồ sơ giữ thời điểm hết hạn của token cũ.
+- Build React thành công. Hai ca kiểm thử phiên đăng nhập đều đạt.
+- Kiểm tra trên trình duyệt với dữ liệu hư cấu: đăng ký đưa người dùng thẳng đến **Cá nhân**; email đăng nhập chỉ đọc, các chức năng khác mở lại sau khi lưu đủ trường. `localStorage` không chứa điện thoại, ngày sinh hoặc địa chỉ trong dữ liệu phiên người dùng.

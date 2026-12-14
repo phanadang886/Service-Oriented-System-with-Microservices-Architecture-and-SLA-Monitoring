@@ -14,7 +14,7 @@ from services.common.errors import AppException
 from services.common.schemas import CurrentUser
 
 router = APIRouter(prefix="/api/booking", tags=["Appointment ratings"])
-Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"]))]
+Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
 
 
 class RatingWrite(BaseModel):

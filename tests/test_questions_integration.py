@@ -6,6 +6,7 @@ from httpx import AsyncClient
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
+from scripts.demo_profile import demo_profile
 
 
 @pytest.mark.asyncio
@@ -21,7 +22,9 @@ async def test_private_answers_are_serialized_in_postgresql():
             account = await client.post("/api/auth/register", json={**credentials, "full_name": "Question Test", "role": role})
             assert account.status_code == 201, account.text
             session = await client.post("/api/auth/login", json=credentials)
-            return account.json()["id"], {"Authorization": "Bearer " + session.raise_for_status().json()["access_token"]}
+            headers = {"Authorization": "Bearer " + session.raise_for_status().json()["access_token"]}
+            saved = await client.put("/api/auth/me/profile", headers=headers, json=demo_profile("Question Test"))
+            return account.json()["id"], {"Authorization": "Bearer " + saved.raise_for_status().json()["session"]["access_token"]}
 
         doctor_account, doctor = await register("DOCTOR")
         _, patient = await register("PATIENT")

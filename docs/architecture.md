@@ -97,6 +97,14 @@ Mỗi service một database riêng, không service nào truy cập database c�
 
 Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog không quyết định slot đã được đặt hay chưa: index `uniq_active_slot` trong `booking_db` bảo vệ điều đó. Booking lưu thông tin tại thời điểm đặt để xem lịch và phát event hủy. Lời gọi đồng bộ tăng độ trễ và tạo phụ thuộc lúc đặt mới; nếu Auth hoặc Catalog lỗi, Booking có thể trả `503`.
 
+### Mở rộng phòng khám theo từng chặng
+
+- Catalog sở hữu chi nhánh và khung giờ công bố trong `catalog_db`.
+- Auth sở hữu tài khoản lễ tân và mã chi nhánh được phân công trong `auth_db`.
+- Booking nhận chi nhánh từ Catalog khi đặt lịch. Booking sở hữu lịch hẹn và dữ liệu tiếp đón trong `booking_db`; mỗi thao tác tiếp đón xác minh phạm vi nhân viên qua Auth. Booking vẫn bảo đảm một lịch đã xác nhận trên mỗi suất.
+- Notification tiếp tục xử lý sự kiện qua Redis. Các service trao đổi bằng API hoặc sự kiện; không truy vấn chéo DB.
+- Thiết kế đích bổ sung Billing, Clinical và Laboratory với DB riêng. Scheduling chưa tách; xem [kế hoạch mở rộng](superpowers/plans/2026-12-14-clinic-workflow.md).
+
 ---
 
 ## 4. Hàng đợi Redis
