@@ -130,7 +130,7 @@ export default function AdminDashboard({ user, onLogout }) {
                   <div className="admin-request__assign">
                     <select className="select" value={assignment[item.id] || ''} onChange={event => setAssignment(current => ({ ...current, [item.id]: event.target.value }))}>
                       <option value="">Chọn bác sĩ phân công</option>
-                      {doctors.filter(doctor => !item.department_id || doctor.department?.id === item.department_id).map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name}</option>)}
+                      {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật chuyên khoa'}</option>)}
                     </select>
                     <button className="btn btn--primary" disabled={!assignment[item.id] || busy === `request:${item.id}`} onClick={() => assign(item)}>{busy === `request:${item.id}` ? 'Đang lưu…' : 'Phân công'}</button>
                   </div>

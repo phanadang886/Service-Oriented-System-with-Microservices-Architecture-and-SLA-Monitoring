@@ -84,8 +84,6 @@ async def assign_patient_request(request_id: UUID, body: PatientRequestAssign, r
     doctor = await db.scalar(select(Doctor).where(Doctor.id == body.doctor_id, Doctor.is_active.is_(True)))
     if doctor is None:
         raise AppException(404, "Không tìm thấy bác sĩ", "DOCTOR_NOT_FOUND")
-    if item.department_id and doctor.department_id != item.department_id:
-        raise AppException(409, "Bác sĩ không thuộc chuyên khoa của yêu cầu", "DOCTOR_DEPARTMENT_MISMATCH")
     item.doctor_id = doctor.id
     item.status = "ASSIGNED"
     item.assigned_at = datetime.now(timezone.utc)
