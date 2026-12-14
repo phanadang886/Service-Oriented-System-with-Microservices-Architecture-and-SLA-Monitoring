@@ -10,7 +10,7 @@ import PersonalProfile, { needsPersonalProfile } from './components/PersonalProf
 import RatingDialog from './components/RatingDialog';
 import Reception from './components/Reception';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
-import { fetchDepartments, fetchDoctors, fetchMyAppointments, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
+import { fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import './styles.css';
 
 const quickActions = [
@@ -160,11 +160,20 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
     let cancelled = false;
     setAppointmentsLoading(true);
     fetchMyAppointments({ page: 1, limit: 20 })
-      .then(data => {
+      .then(async data => {
         if (cancelled) return;
         const now = Date.now();
         const upcoming = (data.items || []).filter(item => item.status === 'CONFIRMED' && item.slot?.start_time && new Date(item.slot.start_time).getTime() > now);
-        setAppointments(upcoming.slice(0, 3));
+        const cards = await Promise.all(upcoming.slice(0, 3).map(async item => {
+          if (item.doctor_name || !item.doctor_id) return item;
+          try {
+            const doctor = await fetchDoctorProfile(item.doctor_id);
+            return { ...item, doctor_name: doctor.full_name, department_name: doctor.department?.name };
+          } catch {
+            return item;
+          }
+        }));
+        if (!cancelled) setAppointments(cards);
       })
       .catch(() => { if (!cancelled) setAppointments([]); })
       .finally(() => { if (!cancelled) setAppointmentsLoading(false); });
@@ -196,7 +205,7 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
 
       <section className="home-section shell home-appointments">
         <div className="home-section__head"><div><p className="home-kicker">THEO DÕI LỊCH KHÁM</p><h2>Lịch hẹn sắp tới</h2></div><button className="home-link" onClick={onAppointments}>Xem tất cả →</button></div>
-        {!user ? <button className="appointment-empty" onClick={onOpenAuth}><span className="appointment-empty__icon">◉</span><strong>Đăng nhập để xem lịch hẹn</strong><span>Lịch khám của bạn sẽ được hiển thị tại đây</span></button> : appointmentsLoading ? <div className="appointment-empty"><span className="appointment-empty__icon">…</span><strong>Đang tải lịch hẹn</strong></div> : appointments.length === 0 ? <button className="appointment-empty" onClick={onBook}><span className="appointment-empty__icon">▣</span><strong>Chưa có lịch hẹn sắp tới</strong><span>Đặt lịch ngay để được chăm sóc tốt nhất</span></button> : <div className="upcoming-list">{appointments.map(item => <button className="upcoming-card" key={item.id} onClick={onAppointments}><span className="upcoming-card__date">{dateLabel(item.slot.start_time)}</span><strong>Lịch khám đã xác nhận</strong><span>Mã lịch: {String(item.id).slice(0, 8).toUpperCase()}</span></button>)}</div>}
+        {!user ? <button className="appointment-empty" onClick={onOpenAuth}><span className="appointment-empty__icon">◉</span><strong>Đăng nhập để xem lịch hẹn</strong><span>Lịch khám của bạn sẽ được hiển thị tại đây</span></button> : appointmentsLoading ? <div className="appointment-empty"><span className="appointment-empty__icon">…</span><strong>Đang tải lịch hẹn</strong></div> : appointments.length === 0 ? <button className="appointment-empty" onClick={onBook}><span className="appointment-empty__icon">▣</span><strong>Chưa có lịch hẹn sắp tới</strong><span>Đặt lịch ngay để được chăm sóc tốt nhất</span></button> : <div className="upcoming-list">{appointments.map(item => <button className="upcoming-card" key={item.id} onClick={onAppointments}><span className="upcoming-card__date">{dateLabel(item.slot.start_time)}</span><strong>Lịch khám đã xác nhận</strong><span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || 'Đang cập nhật'}</span>{item.department_name && <span className="upcoming-card__department">Chuyên khoa: {item.department_name}</span>}<span>Mã lịch: {String(item.id).slice(0, 8).toUpperCase()}</span></button>)}</div>}
       </section>
     </div>
   );

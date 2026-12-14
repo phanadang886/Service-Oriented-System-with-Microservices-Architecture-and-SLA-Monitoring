@@ -149,6 +149,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .upcoming-card:hover { border-color: #58aa6c; box-shadow: 0 8px 20px rgba(29,91,49,.08); }
 .upcoming-card strong { color: #1d4931; font-size: 17px; }
 .upcoming-card__date { color: #258d4b; font-size: 14px; font-weight: 750; text-transform: capitalize; }
+.upcoming-card__doctor { color: #315c3c; font-size: 14px; font-weight: 650; }
+.upcoming-card__department { color: #789181; font-size: 13px; }
 .content-page { padding-top: 40px; padding-bottom: 80px; }
 .back-link { border: 0; background: transparent; padding: 0; color: #258d4b; font-weight: 700; }
 .content-page__title { margin-top: 18px; color: #173c2c; font-size: clamp(36px, 4vw, 56px); letter-spacing: -.055em; }
