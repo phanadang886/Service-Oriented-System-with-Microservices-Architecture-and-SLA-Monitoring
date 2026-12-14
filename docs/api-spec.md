@@ -22,11 +22,13 @@ http://localhost:8080/api/{service}
 
 **Kiểu dữ liệu:** JSON, UTF-8.
 
-**Xác thực:** mọi endpoint (trừ `register` và `login`) cần header:
+**Xác thực:** các endpoint yêu cầu đăng nhập cần header:
 
 ```
 Authorization: Bearer <token>
 ```
+
+Đăng ký, đăng nhập và các endpoint được mô tả là công khai không cần token.
 
 **Mã lỗi chuẩn:**
 
@@ -98,6 +100,8 @@ Response `201`:
   "email": "nam@example.com",
   "full_name": "Nguyễn Văn Nam",
   "role": "PATIENT",
+  "branch_id": null,
+  "profile_complete": false,
   "created_at": "2026-10-11T08:00:00Z"
 }
 ```
@@ -121,14 +125,16 @@ Response `200`:
   "expires_in": 3600,
   "user": {
     "id": "uuid",
-    "role": "PATIENT"
+    "role": "PATIENT",
+    "branch_id": null,
+    "profile_complete": false
   }
 }
 ```
 
 Lỗi `401` code `INVALID_CREDENTIALS`. Cố ý trả chung thông báo cho sai email và sai mật khẩu, không nói rõ cái nào sai — tránh lộ thông tin email nào đã đăng ký.
 
-**Lưu ý demo:** cần có ít nhất 1 tài khoản `DOCTOR` và 1 `ADMIN` tạo sẵn bằng script seed, vì không có API đăng ký vai bác sĩ.
+**Lưu ý demo:** có thể tự đăng ký `DOCTOR`. Để nhận câu hỏi hoặc xem lịch bác sĩ, tài khoản phải hoàn tất hồ sơ và được liên kết với hồ sơ bác sĩ trong Catalog. Xem [cách tạo bác sĩ demo](giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ). Các vai trò `ADMIN` và `RECEPTIONIST` không được cấp qua đăng ký công khai.
 
 ### GET `/api/auth/me`
 
@@ -296,7 +302,7 @@ Response `201`:
 **Xử lý tranh chấp — phần quan trọng nhất của service này:**
 
 Thứ tự xử lý:
-1. Kiểm tra người dùng đã đăng nhập, không phải ADMIN
+1. Kiểm tra người dùng đã đăng nhập với vai trò `PATIENT` hoặc `DOCTOR` và đã hoàn tất hồ sơ
 2. Kiểm tra khung giờ có tồn tại, chưa qua thời gian
 3. Thêm dòng `status = 'CONFIRMED'`
 4. Nếu bước 3 bị database từ chối (vi phạm unique partial index) → trả `409`, code `SLOT_TAKEN`
@@ -476,14 +482,16 @@ Booking gửi đối tượng trên dưới dạng JSON trong trường `event` 
 
 ## Định dạng token
 
-Header JWT chứa:
+Payload JWT chứa:
 
 | Trường | Nội dung |
 |---|---|
 | `sub` | id người dùng (uuid) |
-| `role` | `PATIENT` / `DOCTOR` / `ADMIN` |
-| `exp` | hết hạn sau 1 giờ |
-| `iat` | thời điểm phát |
+| `id` | bản sao của `sub` để tương thích |
+| `role` | `PATIENT`, `DOCTOR`, `ADMIN` hoặc `RECEPTIONIST` |
+| `email` | email đăng nhập |
+| `profile_complete` | trạng thái hoàn tất hồ sơ; lễ tân và quản trị được miễn |
+| `exp` | thời điểm hết hạn; khi lưu hồ sơ, token mới giữ thời hạn cũ |
 
 Khóa ký đọc từ biến môi trường, không viết trong code.
 

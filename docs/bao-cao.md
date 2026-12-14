@@ -12,7 +12,7 @@ Mỗi dịch vụ sở hữu một cơ sở dữ liệu PostgreSQL riêng. Các 
 
 ### 2.1 Hai bệnh nhân đặt cùng khung giờ
 
-Migration Booking tạo chỉ mục duy nhất trên `slot_id` cho các lịch còn ở trạng thái `CONFIRMED`. Khi hai giao dịch tìm cách ghi lịch xác nhận cho cùng một khung giờ, PostgreSQL chỉ chấp nhận một lịch. Theo hợp đồng API, Booking chuyển lỗi vi phạm ràng buộc này thành HTTP `409 SLOT_TAKEN`. Khi lịch đã hủy, dòng dữ liệu rời khỏi phạm vi của chỉ mục và khung giờ có thể được đặt lại. Sơ đồ mô tả luồng API cần đạt khi nhóm ghép phần triển khai Booking.
+Migration Booking tạo chỉ mục duy nhất trên `slot_id` cho các lịch còn ở trạng thái `CONFIRMED`. Khi hai giao dịch tìm cách ghi lịch xác nhận cho cùng một khung giờ, PostgreSQL chỉ chấp nhận một lịch. Booking chuyển lỗi vi phạm ràng buộc này thành HTTP `409 SLOT_TAKEN`. Khi lịch đã hủy, dòng dữ liệu rời khỏi phạm vi của chỉ mục và khung giờ có thể được đặt lại.
 
 ![Sơ đồ xử lý hai bệnh nhân đặt cùng khung giờ](diagrams/dat-lich-dong-thoi.svg)
 
@@ -42,10 +42,14 @@ Các ngưỡng trong bảng là mục tiêu. Phần kết quả cần đưa vào
 ## 4. Kiểm chứng khi tích hợp
 
 - Bộ kiểm thử sẵn có kiểm tra đăng nhập thành công và cách Auth từ chối thông tin đăng nhập sai.
-- Kiểm thử tại PostgreSQL cạnh tranh ghi hai lịch vào một khung giờ và thử đặt lại sau khi hủy. Kiểm thử HTTP gửi hai yêu cầu đồng thời và kỳ vọng một HTTP 201 và một HTTP 409 sau khi Booking có endpoint đặt lịch.
+- Kiểm thử tại PostgreSQL cạnh tranh ghi hai lịch vào một khung giờ và thử đặt lại sau khi hủy. Kiểm thử qua Nginx với hai yêu cầu đồng thời cho kết quả một HTTP `201` và một HTTP `409 SLOT_TAKEN`.
 - Kiểm thử Notification gửi lại cùng một sự kiện và kiểm tra mỗi người nhận chỉ có một thông báo. Kiểm thử cũng mô phỏng worker dừng trước khi ghi, DB tạm thất bại và một sự kiện JSON hỏng đứng trước sự kiện hợp lệ.
 - Trong Prometheus, kiểm tra các job `auth`, `catalog`, `booking`, `notification`, `nginx` và `cadvisor` ở trang **Targets**. Trong Grafana, mở dashboard **Giám sát SLA đặt lịch khám** và tạo lưu lượng để kiểm tra các biểu đồ.
 
-Trong lần kiểm thử Compose, cả sáu job trên đều ở trạng thái `UP` và các truy vấn của cả bốn biểu đồ trả về chuỗi dữ liệu. PostgreSQL chặn một trong hai giao dịch xác nhận lịch cùng khung giờ và cho phép đặt lại sau khi hủy. Booking hiện mới có endpoint kiểm tra trạng thái, nên kiểm thử tranh chấp qua HTTP và luồng đặt/hủy phát sự kiện còn chờ tích hợp Booking. Các lượt gọi API kiểm tra dashboard chưa đủ để kết luận hệ thống đạt SLO dưới tải.
+Kết quả tích hợp và số đo tải theo từng mốc nằm trong [nhật ký kiểm thử](ket-qua-kiem-thu.md). Trạng thái `UP` chỉ xác nhận Prometheus lấy được số liệu; không chứng minh hệ thống đạt SLO dưới tải.
+
+## 5. Hồ sơ và tiếp đón theo chi nhánh
+
+Sau đăng ký, bệnh nhân và bác sĩ phải hoàn tất hồ sơ trong Auth trước khi dùng các API nghiệp vụ. Lễ tân chỉ truy cập lịch tại chi nhánh được phân công. Booking ghi thời điểm tiếp đón và không cho hủy lịch đã check-in. Xem [kiến trúc mở rộng](architecture.md#mở-rộng-phòng-khám-theo-từng-chặng) và [kiểm thử hồ sơ bắt buộc](ket-qua-kiem-thu.md#14122026--hồ-sơ-bắt-buộc-sau-đăng-ký).
 
 [Nguồn chỉnh sửa ba sơ đồ trong draw.io](diagrams/bao-cao.drawio) · [Kiến trúc](architecture.md) · [Hợp đồng API](api-spec.md)

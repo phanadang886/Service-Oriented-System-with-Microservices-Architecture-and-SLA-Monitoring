@@ -100,7 +100,8 @@ Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog kh�
 ### Mở rộng phòng khám theo từng chặng
 
 - Catalog sở hữu chi nhánh và khung giờ công bố trong `catalog_db`.
-- Auth sở hữu tài khoản lễ tân và mã chi nhánh được phân công trong `auth_db`.
+- Auth sở hữu hồ sơ cá nhân và phân công chi nhánh cho lễ tân trong `auth_db`. Các API nghiệp vụ kiểm tra claim `profile_complete` đã ký. Token không mang ngày sinh, điện thoại hoặc địa chỉ.
+- PostgreSQL trong Catalog chặn khung giờ chồng lấn của cùng bác sĩ, kể cả giữa hai chi nhánh. Đây là ràng buộc riêng với chỉ mục chống đặt trùng trong Booking.
 - Booking nhận chi nhánh từ Catalog khi đặt lịch. Booking sở hữu lịch hẹn và dữ liệu tiếp đón trong `booking_db`; mỗi thao tác tiếp đón xác minh phạm vi nhân viên qua Auth. Booking vẫn bảo đảm một lịch đã xác nhận trên mỗi suất.
 - Notification tiếp tục xử lý sự kiện qua Redis. Các service trao đổi bằng API hoặc sự kiện; không truy vấn chéo DB.
 - Thiết kế đích bổ sung Billing, Clinical và Laboratory với DB riêng. Scheduling chưa tách; xem [kế hoạch mở rộng](superpowers/plans/2026-12-14-clinic-workflow.md).

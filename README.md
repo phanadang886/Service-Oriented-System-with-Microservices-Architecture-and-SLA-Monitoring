@@ -513,14 +513,14 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 | Hồ sơ bác sĩ và bảng giá | Mở từ danh sách, tra cứu theo bác sĩ/chuyên khoa, dùng cùng mức phí Catalog và luồng đặt lịch. |
 | Hỏi bác sĩ | Bệnh nhân gửi câu hỏi riêng đến hồ sơ đã liên kết; bác sĩ nhận và trả lời trong hộp thư. |
 | Đánh giá | Bệnh nhân gửi một điểm cho mỗi lịch đủ điều kiện. Hồ sơ chỉ hiển thị điểm tổng hợp. |
-| Thông tin cá nhân | Người đăng nhập xem email, vai trò và sửa họ tên của mình. |
+| Thông tin cá nhân | Bệnh nhân và bác sĩ phải điền đủ hồ sơ để sử dụng các tính năng tài khoản. Email đăng nhập chỉ đọc. |
 | Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
 
 ### 12.2 Mở rộng nghiệp vụ phòng khám
 
 Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau.
 
-Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Email giữ nguyên; các trường mới chỉ đọc, ghi qua Auth. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
+Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Auth quản lý hồ sơ trong `auth_db`; người dùng sửa hồ sơ của mình, còn email đăng nhập chỉ đọc. Lễ tân và quản trị không phải điền hồ sơ mở rộng. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
 
 Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
 
@@ -689,6 +689,7 @@ Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script bá
   * Gửi `POST /api/auth/login` với email và password vừa tạo.
   * Nhận token `access_token` có hiệu lực trong 3600 giây (1 giờ).
   * Gửi header `Authorization: Bearer <token>` khi gọi các API yêu cầu xác thực.
+* **Hoàn tất hồ sơ trước khi đặt lịch**: trên web, điền đủ mục **Cá nhân**. Nếu gọi API, gửi `PUT /api/auth/me/profile` theo [đặc tả hồ sơ](docs/api-spec.md#get-put-apiauthmeprofile) rồi dùng `session.access_token` trong phản hồi. Token chưa hoàn tất hồ sơ nhận `403 PROFILE_INCOMPLETE` khi gọi API đặt lịch.
 
 #### 2. Xem danh mục và tìm kiếm (Catalog Service)
 * **Lấy danh sách khoa**: Gọi `GET /api/catalog/departments?page=1&limit=20`.
