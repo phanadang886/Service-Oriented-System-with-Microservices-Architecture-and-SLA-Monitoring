@@ -151,6 +151,30 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .upcoming-card__date { color: #258d4b; font-size: 14px; font-weight: 750; text-transform: capitalize; }
 .upcoming-card__doctor { color: #315c3c; font-size: 14px; font-weight: 650; }
 .upcoming-card__department { color: #789181; font-size: 13px; }
+.admin-page__head { align-items: flex-start; }
+.admin-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin: 24px 0; }
+.admin-stat { display: grid; gap: 4px; padding: 18px; border: 1px solid #d6ebda; border-radius: 14px; background: #f5fbf6; }
+.admin-stat strong { color: #258d4b; font-size: 28px; }
+.admin-stat span { color: #607b69; font-size: 13px; }
+.admin-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 18px; align-items: start; }
+.admin-panel { min-width: 0; }
+.admin-request-list, .admin-question-list { display: grid; gap: 12px; margin-top: 18px; }
+.admin-request, .admin-question { display: grid; gap: 10px; padding: 16px; border: 1px solid #e1eee3; border-radius: 14px; background: #fbfefb; }
+.admin-request__head, .admin-question__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.admin-request h3 { color: #244a31; font-size: 17px; }
+.admin-request__symptoms { color: #315c3c; white-space: pre-wrap; }
+.admin-request__meta { color: #789181; font-size: 13px; }
+.admin-request__assign { display: flex; gap: 8px; align-items: center; }
+.admin-request__assign .select { min-width: 0; flex: 1; }
+.admin-question__reply { display: grid; gap: 8px; }
+.admin-question__reply .btn { justify-self: end; }
+@media (max-width: 860px) {
+  .admin-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .admin-stats { grid-template-columns: 1fr; }
+  .admin-request__assign { align-items: stretch; flex-direction: column; }
+}
 .content-page { padding-top: 40px; padding-bottom: 80px; }
 .back-link { border: 0; background: transparent; padding: 0; color: #258d4b; font-weight: 700; }
 .content-page__title { margin-top: 18px; color: #173c2c; font-size: clamp(36px, 4vw, 56px); letter-spacing: -.055em; }

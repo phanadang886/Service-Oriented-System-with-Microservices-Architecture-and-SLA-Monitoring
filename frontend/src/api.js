@@ -164,8 +164,28 @@ export function submitRating(id, score) {
   });
 }
 
-export function fetchQuestions(page, signal) {
-  return apiRequest(`/catalog/questions?page=${page}&limit=10`, { signal });
+export function fetchQuestions(page, signal, limit = 10) {
+  return apiRequest(`/catalog/questions?page=${page}&limit=${limit}`, { signal });
+}
+
+export function createPatientRequest(request) {
+  return apiRequest('/catalog/patient-requests', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  });
+}
+
+export function fetchAdminPatientRequests({ page = 1, limit = 50, status, signal } = {}) {
+  const params = new URLSearchParams({ page, limit });
+  if (status) params.set('status', status);
+  return apiRequest(`/catalog/admin/requests?${params}`, { signal });
+}
+
+export function assignPatientRequest(requestId, doctorId) {
+  return apiRequest(`/catalog/admin/requests/${encodeURIComponent(requestId)}/assign`, {
+    method: 'PUT',
+    body: JSON.stringify({ doctor_id: doctorId }),
+  });
 }
 
 export function sendQuestion(id, doctor_id, question) {

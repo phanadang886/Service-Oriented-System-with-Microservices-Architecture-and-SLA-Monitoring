@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import valid_doctor_accounts
+from services.catalog.app.doctor_accounts import ensure_current_admin, valid_doctor_accounts
 from services.catalog.app.models import Doctor, DoctorQuestion
 from services.common.auth import require_role
 from services.common.errors import AppException
@@ -18,8 +18,8 @@ from services.common.schemas import CurrentUser, PaginationResponse
 router = APIRouter(prefix="/api/catalog/questions", tags=["Doctor questions"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
-DoctorUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
-Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
+StaffUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR", "ADMIN"], complete_profile=True))]
+Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN"], complete_profile=True))]
 
 
 class QuestionCreate(BaseModel):
@@ -61,9 +61,16 @@ def thread_query():
 
 
 @router.get("", response_model=PaginationResponse[QuestionView])
-async def list_questions(user: Participant, db: DB, page: int = Query(1, ge=1, le=1000000),
+async def list_questions(request: Request, user: Participant, db: DB, page: int = Query(1, ge=1, le=1000000),
                          limit: int = Query(20, ge=1, le=100)):
-    filters = (DoctorQuestion.patient_id == user.id,) if user.role == "PATIENT" else doctor_inbox(user.id)
+    if user.role == "ADMIN":
+        await ensure_current_admin(request, user)
+    if user.role == "PATIENT":
+        filters = (DoctorQuestion.patient_id == user.id,)
+    elif user.role == "DOCTOR":
+        filters = doctor_inbox(user.id)
+    else:
+        filters = ()
     query = thread_query().where(*filters)
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
     rows = await db.execute(query.order_by(DoctorQuestion.created_at.desc(), DoctorQuestion.id)
@@ -112,19 +119,26 @@ async def create_question(body: QuestionCreate, user: Patient, db: DB, request: 
 
 
 @router.put("/{question_id}/answer", response_model=QuestionView)
-async def answer_question(question_id: UUID, body: AnswerWrite, user: DoctorUser, db: DB):
-    owned = thread_query().where(DoctorQuestion.id == str(question_id), *doctor_inbox(user.id))
+async def answer_question(question_id: UUID, body: AnswerWrite, request: Request, user: StaffUser, db: DB):
+    if user.role == "ADMIN":
+        await ensure_current_admin(request, user)
+    owned = thread_query().where(DoctorQuestion.id == str(question_id))
+    if user.role == "DOCTOR":
+        owned = owned.where(*doctor_inbox(user.id))
     match = (await db.execute(owned)).one_or_none()
     if match is None:
         raise AppException(404, "Không tìm thấy câu hỏi", "QUESTION_NOT_FOUND")
     question, doctor_name = match
     if question.answer is None:
-        current_profile = select(Doctor.id).where(
-            Doctor.id == question.doctor_id, Doctor.user_id == user.id, Doctor.is_active.is_(True),
-        ).exists()
+        if user.role == "DOCTOR":
+            current_profile = select(Doctor.id).where(
+                Doctor.id == question.doctor_id, Doctor.user_id == user.id, Doctor.is_active.is_(True),
+            ).exists()
+            answer_filter = (DoctorQuestion.doctor_user_id == user.id, current_profile)
+        else:
+            answer_filter = ()
         await db.execute(update(DoctorQuestion).where(
-            DoctorQuestion.id == question.id, DoctorQuestion.doctor_user_id == user.id,
-            DoctorQuestion.answer.is_(None), current_profile,
+            DoctorQuestion.id == question.id, DoctorQuestion.answer.is_(None), *answer_filter,
         ).values(answer=body.answer, answered_at=datetime.now(timezone.utc)))
         match = (await db.execute(owned.execution_options(populate_existing=True))).one_or_none()
         if match is None:
