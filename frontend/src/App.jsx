@@ -184,7 +184,7 @@ function UpcomingCard({ item, onOpen }) {
       <div className="upcoming-card upcoming-card--request">
         <span className="upcoming-card__date">{requestDateLabel(item.preferred_date)}</span>
         <strong>{item.status === 'ASSIGNED' ? 'Yêu cầu đã phân công' : 'Đang chờ phân công'}</strong>
-        <span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || 'Chưa phân công'}</span>
+        <span className="upcoming-card__doctor">Bác sĩ: {item.doctor_name || ''}</span>
         {item.department_name && <span className="upcoming-card__department">Chuyên khoa: {item.department_name}</span>}
         <span>Mã yêu cầu: {String(item.id).slice(0, 8).toUpperCase()}</span>
       </div>
