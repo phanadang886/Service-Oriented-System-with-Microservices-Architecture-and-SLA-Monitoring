@@ -24,9 +24,10 @@ export default function AdminDashboard({ user, onLogout }) {
   const [reply, setReply] = useState({});
   const [busy, setBusy] = useState('');
   const [flash, setFlash] = useState('');
+  const [lastUpdated, setLastUpdated] = useState(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     setError('');
     try {
       const [requestData, doctorData, questionData] = await Promise.all([
@@ -38,7 +39,8 @@ export default function AdminDashboard({ user, onLogout }) {
       setRequestTotal(requestData.total || 0);
       setDoctors(doctorData.items || []);
       setQuestions(questionData.items || []);
-      setAssignment(Object.fromEntries((requestData.items || []).map(item => [item.id, item.doctor_id || ''])));
+      setAssignment(current => Object.fromEntries((requestData.items || []).map(item => [item.id, current[item.id] || item.doctor_id || ''])));
+      setLastUpdated(new Date());
     } catch (err) {
       setError(err.detail || 'Không tải được dữ liệu quản trị.');
     } finally {
@@ -46,7 +48,18 @@ export default function AdminDashboard({ user, onLogout }) {
     }
   }, []);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    load();
+    const timer = window.setInterval(() => load({ silent: true }), 10000);
+    const refreshWhenVisible = () => {
+      if (document.visibilityState === 'visible') load({ silent: true });
+    };
+    document.addEventListener('visibilitychange', refreshWhenVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshWhenVisible);
+    };
+  }, [load]);
 
   async function assign(item) {
     const doctorId = assignment[item.id];
@@ -106,7 +119,7 @@ export default function AdminDashboard({ user, onLogout }) {
       {loading ? <SkeletonRows rows={4} label="Đang tải khu vực quản trị" /> : (
         <div className="admin-grid">
           <section className="feature-panel admin-panel" aria-labelledby="admin-requests-title">
-            <div className="section-head"><div><p className="home-kicker">KHÁM THÔNG THƯỜNG</p><h2 id="admin-requests-title">Yêu cầu người bệnh</h2></div><button className="btn btn--secondary btn--sm" onClick={load}>Làm mới</button></div>
+            <div className="section-head"><div><p className="home-kicker">KHÁM THÔNG THƯỜNG</p><h2 id="admin-requests-title">Yêu cầu người bệnh</h2><p className="field__hint">Tự động cập nhật mỗi 10 giây{lastUpdated ? ` · lần cuối ${lastUpdated.toLocaleTimeString('vi-VN')}` : ''}</p></div><button className="btn btn--secondary btn--sm" onClick={load}>Làm mới</button></div>
             {!requests.length && <div className="empty"><p>Chưa có yêu cầu đang chờ xử lý.</p></div>}
             <div className="admin-request-list">
               {requests.map(item => (
