@@ -12,6 +12,7 @@ import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
 import { createPatientRequest, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
+import { Notice, appointmentCode } from './components/shared';
 import './styles.css';
 
 const quickActions = [
@@ -172,7 +173,7 @@ function AppointmentFlow({ user, profiles, onBack, onComplete, onManageProfiles 
   </div>;
 }
 
-function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfile, onOpenAuth }) {
+function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfile, onOpenAuth, bookingSuccess }) {
   const [appointments, setAppointments] = useState([]);
   const [appointmentsLoading, setAppointmentsLoading] = useState(false);
 
@@ -204,6 +205,7 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
   const dateLabel = value => new Date(value).toLocaleString('vi-VN', { weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   return (
     <div className="home-dashboard">
+      {bookingSuccess && <div className="shell"><Notice tone="ok" title="Đã gửi yêu cầu khám">Mã yêu cầu {appointmentCode(bookingSuccess.id)}. Bệnh viện đã tiếp nhận và sẽ phân công bác sĩ cho bạn.</Notice></div>}
       <section className="home-hero shell">
         <div className="home-hero__copy">
           <p className="home-kicker">MEDBOOKING CARE</p>
@@ -245,6 +247,7 @@ export default function App() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [bookingFlow, setBookingFlow] = useState(false);
+  const [bookingSuccess, setBookingSuccess] = useState(null);
   const [doctorId, setDoctorId] = useState(null);
   const [questionDoctor, setQuestionDoctor] = useState(null);
   const [ratingAppointment, setRatingAppointment] = useState(null);
@@ -295,6 +298,7 @@ export default function App() {
     setDoctorId(null);
     setQuestionDoctor(null);
     setSelectedDoctor(null);
+    setBookingSuccess(null);
   }
 
   function handleLoginSuccess() {
@@ -354,7 +358,7 @@ export default function App() {
 
   async function completeBookingFlow(data) {
     if (data.mode === 'normal') {
-      await createPatientRequest({
+      const request = await createPatientRequest({
         patient_name: data.patientName,
         patient_profile_id: data.patientProfileId,
         symptoms: data.symptoms || 'Chưa cung cấp triệu chứng',
@@ -362,6 +366,7 @@ export default function App() {
         department_id: data.departmentId,
         preferred_date: data.appointmentDate,
       });
+      setBookingSuccess(request);
       setBookingFlow(false);
       setActiveTab('home');
       return;
@@ -383,7 +388,7 @@ export default function App() {
       />
 
       <main className="app__main" id="main-content" tabIndex={-1}>
-        {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} />}
+        {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} bookingSuccess={bookingSuccess} />}
         {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />}
         {visibleTab === 'admin' && user?.role === 'ADMIN' && <AdminDashboard user={user} onLogout={handleLogout} />}
         {['doctors', 'prices'].includes(visibleTab) && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} priceList={activeTab === 'prices'} onSelectDoctor={openBooking} onViewDoctor={openDoctorProfile} /></div>}
