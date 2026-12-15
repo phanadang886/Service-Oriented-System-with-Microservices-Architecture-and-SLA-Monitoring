@@ -11,9 +11,9 @@ const SLOT_ERRORS = {
   SLOT_NOT_FOUND: { title: 'Khung giờ không còn trong lịch', message: 'Chọn khung giờ khác sau khi danh sách cập nhật.' },
 };
 
-export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
+export default function BookingModal({ doctor, initialDate = '', isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
   const today = clinicDateKey();
-  const [date, setDate] = useState(null);
+  const [date, setDate] = useState(initialDate || null);
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState([]);
   const [branchError, setBranchError] = useState(false);

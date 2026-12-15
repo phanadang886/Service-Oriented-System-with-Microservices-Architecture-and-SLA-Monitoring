@@ -93,28 +93,31 @@ function GroupedPricesPage({ onNavigate }) {
   return <div className="content-page shell"><button className="back-link" onClick={() => onNavigate('home')}>← Về trang chủ</button><p className="home-kicker">CHI PHÍ THAM KHẢO</p><h1 className="content-page__title">Bảng giá dịch vụ</h1><p className="content-page__intro">Danh sách được gom nhóm theo loại dịch vụ để tra cứu nhanh hơn.</p><div className="price-toolbar"><input className="input" type="search" placeholder="Tìm tên dịch vụ" value={query} onChange={event => search(event.target.value)} /><span>{filtered.length} dịch vụ</span></div><div className="price-categories">{categories.map(item => <button key={item} className={category === item ? 'price-category price-category--active' : 'price-category'} onClick={() => changeCategory(item)}>{item}<span>{item === 'Tất cả' ? items.length : counts[item] || 0}</span></button>)}</div><div className="price-table-wrap"><table className="price-table"><thead><tr><th>Tên dịch vụ kỹ thuật</th><th>Mức thu</th><th>Mức BHYT</th></tr></thead><tbody>{visible.map(item => <tr key={item.id}><td><small className="price-category-label">{item.category || 'Dịch vụ khác'}</small>{item.title}</td><td>{money(item.price)}</td><td>{money(item.insurancePrice)}</td></tr>)}</tbody></table></div><div className="price-pagination"><button className="btn btn--secondary btn--sm" disabled={page <= 1} onClick={() => setPage(value => Math.max(1, value - 1))}>Trang trước</button><span>Trang {page} / {totalPages}</span><button className="btn btn--secondary btn--sm" disabled={page >= totalPages} onClick={() => setPage(value => Math.min(totalPages, value + 1))}>Trang sau</button></div></div>;
 }
 
-function AppointmentFlow({ user, profiles, onBack, onComplete, onManageProfiles }) {
+function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, onManageProfiles }) {
   const [step, setStep] = useState(1);
   const [patientProfileId, setPatientProfileId] = useState(profiles[0]?.id || 'self');
   const [symptoms, setSymptoms] = useState('');
-  const [mode, setMode] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [doctorId, setDoctorId] = useState('');
+  const [mode, setMode] = useState(initialDoctor ? 'requested' : '');
+  const [departmentId, setDepartmentId] = useState(initialDoctor?.department?.id || '');
+  const [doctorId, setDoctorId] = useState(initialDoctor?.id || '');
   const [doctorQuery, setDoctorQuery] = useState('');
   const [doctorOpen, setDoctorOpen] = useState(false);
   const [appointmentDate, setAppointmentDate] = useState('');
   const [appointmentDateInput, setAppointmentDateInput] = useState('');
   const [departments, setDepartments] = useState([]);
-  const [doctors, setDoctors] = useState([]);
+  const [doctors, setDoctors] = useState(initialDoctor ? [initialDoctor] : []);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => { fetchDepartments(1, 100).then(data => setDepartments(data.items || [])).catch(() => {}); }, []);
   useEffect(() => {
-    if (!departmentId) { setDoctors([]); setDoctorId(''); return; }
-    fetchDoctors({ department_id: departmentId, page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => setDoctors([]));
-  }, [departmentId]);
-  const selectedDoctor = doctors.find(doctor => doctor.id === doctorId);
+    if (!departmentId) { setDoctors(initialDoctor ? [initialDoctor] : []); setDoctorId(initialDoctor?.id || ''); return; }
+    fetchDoctors({ department_id: departmentId, page: 1, limit: 100 }).then(data => {
+      const items = data.items || [];
+      setDoctors(initialDoctor && !items.some(doctor => doctor.id === initialDoctor.id) ? [initialDoctor, ...items] : items);
+    }).catch(() => setDoctors(initialDoctor ? [initialDoctor] : []));
+  }, [departmentId, initialDoctor]);
+  const selectedDoctor = doctors.find(doctor => doctor.id === doctorId) || (initialDoctor?.id === doctorId ? initialDoctor : null);
   const selectedPatientProfile = profiles.find(profile => profile.id === patientProfileId) || profiles[0];
   const visibleDoctors = doctors.filter(doctor => `${doctor.title} ${doctor.full_name}`.toLowerCase().includes(doctorQuery.trim().toLowerCase()));
   function openDoctorPicker() {
@@ -139,6 +142,7 @@ function AppointmentFlow({ user, profiles, onBack, onComplete, onManageProfiles 
         mode,
         departmentId,
         appointmentDate,
+        doctor: selectedDoctor,
         patientProfileId,
         patientName: selectedPatientProfile?.administrative?.fullName || user?.full_name || 'Người bệnh',
       });
@@ -273,7 +277,7 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
       <section className="home-section shell">
         <div className="home-section__head"><div><p className="home-kicker">DỊCH VỤ CỦA BẠN</p><h2>Xin chào{user?.full_name ? `, ${user.full_name}` : ''} 👋</h2></div><button className="home-link" onClick={onBrowseDoctors}>Xem bác sĩ →</button></div>
         <div className="quick-grid">
-          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 || i === 2 ? onBook() : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','ask','','news','reviews','prices','process'][i] })}>
+          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 ? onBook() : i === 2 ? onBrowseDoctors({ type: 'doctors' }) : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','ask','','news','reviews','prices','process'][i] })}>
             <span className={`quick-card__icon quick-card__icon--${icon}`} aria-hidden="true">{icon === 'calendar' ? '▣' : icon === 'chat' ? '•••' : icon === 'doctor' ? '♙' : icon === 'news' ? '▤' : icon === 'rating' ? '☆' : icon === 'price' ? '₫' : icon === 'process' ? '✓' : '◉'}</span>
             <span className="quick-card__title">{title}</span><span className="quick-card__desc">{desc}</span>
           </button>)}
@@ -299,6 +303,9 @@ export default function App() {
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [bookingFlow, setBookingFlow] = useState(false);
+  const [bookingDoctor, setBookingDoctor] = useState(null);
+  const [bookingInitialDate, setBookingInitialDate] = useState('');
+  const [pendingDoctor, setPendingDoctor] = useState(null);
   const [bookingSuccess, setBookingSuccess] = useState(null);
   const [doctorId, setDoctorId] = useState(null);
   const [questionDoctor, setQuestionDoctor] = useState(null);
@@ -348,6 +355,10 @@ export default function App() {
     setDoctorId(null);
     setQuestionDoctor(null);
     setSelectedDoctor(null);
+    setBookingDoctor(null);
+    setBookingInitialDate('');
+    setPendingDoctor(null);
+    setBookingFlow(false);
     setBookingSuccess(null);
   }
 
@@ -369,6 +380,12 @@ export default function App() {
       setActiveTab('admin');
     } else if (activeTab === 'reception') {
       setActiveTab('home');
+    }
+    if (signedInUser?.role === 'PATIENT' && !needsPersonalProfile(signedInUser) && pendingDoctor) {
+      setBookingDoctor(pendingDoctor);
+      setBookingInitialDate('');
+      setBookingFlow(true);
+      setPendingDoctor(null);
     }
     if (user) setSelectedDoctor(null);
     setSession(getSessionVersion());
@@ -392,6 +409,17 @@ export default function App() {
   function startBooking() {
     if (!user) { openAuth(); return; }
     if (profileRequired) { setActiveTab('account'); return; }
+    setPendingDoctor(null);
+    setBookingDoctor(null);
+    setBookingInitialDate('');
+    setBookingFlow(true);
+  }
+
+  function startBookingWithDoctor(doctor) {
+    if (!user) { setPendingDoctor(doctor); openAuth(); return; }
+    if (profileRequired) { setActiveTab('account'); return; }
+    setBookingDoctor(doctor);
+    setBookingInitialDate('');
     setBookingFlow(true);
   }
 
@@ -421,7 +449,15 @@ export default function App() {
       return;
     }
     setBookingFlow(false);
-    navigate('doctors');
+    if (data.doctor) {
+      setBookingDoctor(null);
+      setBookingInitialDate(data.appointmentDate || '');
+      setSelectedDoctor(data.doctor);
+    } else {
+      setBookingDoctor(null);
+      setBookingInitialDate('');
+      navigate('doctors');
+    }
   }
 
   return (
@@ -440,8 +476,9 @@ export default function App() {
         {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} bookingSuccess={bookingSuccess} />}
         {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />}
         {visibleTab === 'admin' && user?.role === 'ADMIN' && <AdminDashboard user={user} onLogout={handleLogout} />}
-        {['doctors', 'prices'].includes(visibleTab) && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} priceList={activeTab === 'prices'} onSelectDoctor={openBooking} onViewDoctor={openDoctorProfile} /></div>}
-        {!profileRequired && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={openBooking} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
+        {visibleTab === 'doctors' && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} onSelectDoctor={startBookingWithDoctor} onViewDoctor={openDoctorProfile} /></div>}
+        {visibleTab === 'prices' && <GroupedPricesPage onNavigate={navigate} />}
+        {!profileRequired && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={startBookingWithDoctor} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
         {visibleTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor} onSelect={setQuestionDoctor} onOpenAuth={openAuth} />}
         {visibleTab === 'account' && <PersonalProfile key={user?.id ?? 'guest'} user={user} required={profileRequired} onOpenAuth={openAuth} onUpdated={updated => { if (getStoredUser()?.id !== updated.id) return; setStoredUser(updated); setUser(updated); setSession(getSessionVersion()); }} />}
         {visibleTab === 'profile' && <PatientProfilePage user={user} profiles={patientProfiles} onProfilesChange={handleProfilesChange} onNavigate={navigate} onLogout={handleLogout} />}
@@ -458,7 +495,7 @@ export default function App() {
         )}
       </main>
 
-      {bookingFlow && <AppointmentFlow user={user} profiles={patientProfiles} onBack={() => setBookingFlow(false)} onManageProfiles={() => { setBookingFlow(false); navigate('profile'); }} onComplete={completeBookingFlow} />}
+      {bookingFlow && <AppointmentFlow user={user} profiles={patientProfiles} initialDoctor={bookingDoctor} onBack={() => { setBookingDoctor(null); setBookingFlow(false); }} onManageProfiles={() => { setBookingFlow(false); navigate('profile'); }} onComplete={completeBookingFlow} />}
 
       <footer className="colophon">
         <div className="shell colophon__inner">
@@ -470,6 +507,7 @@ export default function App() {
       {!profileRequired && selectedDoctor && <BookingModal
         key={selectedDoctor.id}
         doctor={selectedDoctor}
+        initialDate={bookingInitialDate}
         isOpen={!isAuthOpen}
         onClose={() => setSelectedDoctor(null)}
         user={user}

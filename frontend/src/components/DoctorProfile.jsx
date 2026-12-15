@@ -19,7 +19,7 @@ function DoctorOverview({ doctor, onBook, onAsk }) {
           <p className="page-head__sub">{doctor.title}</p>
         </div>
         <div className="feature-actions">
-          <button className="btn btn--primary" onClick={() => onBook(doctor)}>Chọn lịch</button>
+          <button className="btn btn--primary" onClick={() => onBook(doctor)}>Đặt lịch khám</button>
           {doctor.accepts_questions && <button className="btn btn--secondary" onClick={() => onAsk(doctor)}>Hỏi bác sĩ</button>}
         </div>
       </header>
