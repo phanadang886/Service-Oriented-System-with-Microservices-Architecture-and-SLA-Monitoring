@@ -288,7 +288,7 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
       <section className="home-section shell">
         <div className="home-section__head"><div><p className="home-kicker">DỊCH VỤ CỦA BẠN</p><h2>Xin chào{user?.full_name ? `, ${user.full_name}` : ''} 👋</h2></div><button className="home-link" onClick={onBrowseDoctors}>Xem bác sĩ →</button></div>
         <div className="quick-grid">
-          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 ? onBook() : i === 2 ? onBrowseDoctors({ type: 'doctors' }) : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','ask','','news','reviews','prices','process'][i] })}>
+          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 ? onBook() : i === 2 ? onBrowseDoctors({ type: 'doctors' }) : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','questions','','news','reviews','prices','process'][i] })}>
             <span className={`quick-card__icon quick-card__icon--${icon}`} aria-hidden="true">{icon === 'calendar' ? '▣' : icon === 'chat' ? '•••' : icon === 'doctor' ? '♙' : icon === 'news' ? '▤' : icon === 'rating' ? '☆' : icon === 'price' ? '₫' : icon === 'process' ? '✓' : '◉'}</span>
             <span className="quick-card__title">{title}</span><span className="quick-card__desc">{desc}</span>
           </button>)}
@@ -336,6 +336,7 @@ export default function App() {
   }, [isAuthOpen, selectedDoctor]);
 
   function navigate(tab) {
+    if (tab === 'ask') tab = 'questions';
     setActiveTab(profileRequired ? 'account' : tab);
     setDoctorId(null);
     if (tab !== 'questions') setQuestionDoctor(null);
