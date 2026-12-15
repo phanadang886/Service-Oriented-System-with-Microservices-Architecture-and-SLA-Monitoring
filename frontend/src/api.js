@@ -185,6 +185,12 @@ export function fetchMyPatientRequests({ page = 1, limit = 20, signal } = {}) {
   return apiRequest(`/catalog/patient-requests?page=${page}&limit=${limit}`, { signal });
 }
 
+export function fetchNotificationLogs({ page = 1, limit = 20, eventType, signal } = {}) {
+  const params = new URLSearchParams({ page, limit });
+  if (eventType) params.set('event_type', eventType);
+  return apiRequest(`/notification/logs?${params.toString()}`, { signal, cache: 'no-store' });
+}
+
 export function fetchAdminPatientRequests({ page = 1, limit = 50, status, q, date_from, date_to, resolved, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   if (status) params.set('status', status);

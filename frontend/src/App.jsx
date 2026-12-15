@@ -11,6 +11,7 @@ import ReviewPage from './components/ReviewPage';
 import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
+import NotificationsPage from './components/NotificationsPage';
 import { bookPeriodicAppointment, createPatientRequest, fetchBranches, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, fetchPeriodicSlots, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import { Notice, appointmentCode, clinicDateKey } from './components/shared';
 import './styles.css';
@@ -19,12 +20,24 @@ const quickActions = [
   ['calendar', 'Đặt lịch khám', 'Chọn bác sĩ và khung giờ phù hợp'],
   ['chat', 'Hỏi tư vấn', 'Gửi câu hỏi và nhận tư vấn'],
   ['doctor', 'Bác sĩ', 'Tìm bác sĩ theo chuyên khoa'],
-  ['news', 'Tin tức y tế', 'Kiến thức chăm sóc sức khỏe'],
+  ['notification', 'Thông báo', 'Nhận cập nhật từ bệnh viện'],
   ['rating', 'Đánh giá', 'Chia sẻ trải nghiệm khám bệnh'],
   ['price', 'Bảng giá dịch vụ', 'Tham khảo chi phí khám'],
   ['process', 'Quy trình KCB', 'Hướng dẫn trước khi đến viện'],
   ['profile', 'Cá nhân', 'Quản lý hồ sơ và lịch hẹn'],
 ];
+
+function QuickActionIcon({ icon }) {
+  const common = { className: 'quick-card__svg', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: '1.8', strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false' };
+  if (icon === 'calendar') return <svg {...common}><rect x="3" y="4.5" width="18" height="16" rx="3" /><path d="M7.5 2.5v4M16.5 2.5v4M3 9.5h18M8 14h3M8 17h3" /></svg>;
+  if (icon === 'chat') return <svg {...common}><path d="M19.5 11.2a7.5 7.5 0 0 1-8 7.3 8.2 8.2 0 0 1-3.4-.7L4 19l1.2-3.4A7 7 0 0 1 4 11.2a7.7 7.7 0 0 1 15.5 0Z" /><path d="M8 11.5h.01M12 11.5h.01M16 11.5h.01" strokeWidth="2.4" /></svg>;
+  if (icon === 'doctor') return <svg {...common}><circle cx="12" cy="7" r="3" /><path d="M5.5 20c.5-4.2 2.6-6.2 6.5-6.2s6 2 6.5 6.2M8.5 16.2h7M15.5 16.2v2.2" /><path d="M16.8 18.4h2.1a1.6 1.6 0 0 0 1.6-1.6v-1.2" /></svg>;
+  if (icon === 'notification') return <svg {...common}><path d="M18.5 10.3a6.5 6.5 0 0 0-13 0c0 5-2 5.8-2 5.8h17s-2-.8-2-5.8Z" /><path d="M10 19.2a2.3 2.3 0 0 0 4 0M12 2.2v1.1" /></svg>;
+  if (icon === 'rating') return <svg {...common}><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9L12 3Z" /></svg>;
+  if (icon === 'price') return <svg {...common}><path d="M7 3.5h8.5L19 7v13.5H7a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2Z" /><path d="M15 3.5V7h4M9 11h6M9 14h6M9 17h3" /></svg>;
+  if (icon === 'process') return <svg {...common}><rect x="5" y="3.5" width="14" height="18" rx="2" /><path d="M9 3.5V2h6v1.5M8.5 9.5l1.5 1.5 3-3M8.5 15l1.5 1.5 3-3M15.5 10h1M15.5 15.5h1" /></svg>;
+  return <svg {...common}><circle cx="12" cy="8" r="3.2" /><path d="M5 20c.7-3.7 3-5.8 7-5.8s6.3 2.1 7 5.8" /><circle cx="12" cy="12" r="9" strokeOpacity=".45" /></svg>;
+}
 
 function profileStorageKey(user) {
   return `medbooking_patient_profiles_${user?.id || user?.email || 'guest'}`;
@@ -43,7 +56,6 @@ function loadPatientProfiles(user) {
 
 const contentPages = {
   ask: { kicker: 'TƯ VẤN SỨC KHỎE', title: 'Hỏi tư vấn', intro: 'Gửi câu hỏi để được định hướng chăm sóc sức khỏe trước khi đến khám.', cards: [['Tư vấn chuyên khoa', 'Chọn chuyên khoa phù hợp với vấn đề bạn đang quan tâm.', 'Đặt câu hỏi'], ['Câu hỏi thường gặp', 'Tìm câu trả lời nhanh về lịch khám, chuẩn bị hồ sơ và chi phí.', 'Xem câu hỏi']] },
-  news: { kicker: 'KIẾN THỨC Y KHOA', title: 'Tin tức y tế', intro: 'Thông tin sức khỏe được chọn lọc để bạn chủ động chăm sóc bản thân.', cards: [['Chuẩn bị trước khi khám', 'Những giấy tờ và thông tin nên mang theo trong ngày hẹn.', 'Đọc bài viết'], ['Sống khỏe mỗi ngày', 'Gợi ý thói quen nhỏ giúp theo dõi sức khỏe đều đặn hơn.', 'Đọc bài viết'], ['Chuyên khoa nổi bật', 'Tìm hiểu các dịch vụ và chuyên khoa đang được quan tâm.', 'Xem chuyên khoa']] },
   reviews: { kicker: 'TRẢI NGHIỆM NGƯỜI BỆNH', title: 'Đánh giá', intro: 'Chia sẻ trải nghiệm của bạn để dịch vụ khám ngày càng tốt hơn.', cards: [['Đánh giá lịch hẹn', 'Bạn chỉ có thể đánh giá những lịch đã hoàn tất.', 'Xem lịch đã khám'], ['Tiêu chí đánh giá', 'Thái độ phục vụ, thời gian chờ và chất lượng tư vấn.', 'Xem chi tiết']] },
   prices: { kicker: 'CHI PHÍ THAM KHẢO', title: 'Bảng giá dịch vụ', intro: 'Tham khảo phí khám theo bác sĩ và chuyên khoa trước khi đặt lịch.', cards: [['Khám chuyên khoa', 'Mức phí hiển thị trên hồ sơ bác sĩ và được chốt tại thời điểm đặt.', 'Xem bác sĩ'], ['Dịch vụ cận lâm sàng', 'Phí xét nghiệm và chẩn đoán hình ảnh được bệnh viện công bố riêng.', 'Xem hướng dẫn']] },
   process: { kicker: 'HƯỚNG DẪN ĐI KHÁM', title: 'Quy trình khám chữa bệnh', intro: 'Các bước cần thực hiện khi đến khám trực tiếp tại bệnh viện.', cards: [
@@ -64,6 +76,53 @@ function ContentPage({ type, onNavigate }) {
     <p className="home-kicker">{page.kicker}</p><h1 className="content-page__title">{page.title}</h1><p className="content-page__intro">{page.intro}</p>
     <div className={`content-grid ${type === 'process' ? 'content-grid--process' : ''}`}>{page.cards.map(([title, desc, action], index) => <article className="content-card" key={title}><div className="content-card__badge">{type === 'process' ? String(index + 1).padStart(2, '0') : '✓'}</div><h2>{title}</h2><p>{desc}</p>{type !== 'process' && <button className="home-link" onClick={() => onNavigate(type === 'prices' && title === 'Khám chuyên khoa' ? 'doctors' : 'home')}>{action} →</button>}</article>)}</div>
   </div>;
+}
+
+const heroSlides = [
+  { src: '/img/umc-hospital-banner.png', alt: 'Đội ngũ y tế chăm sóc người bệnh tại bệnh viện', caption: 'Chăm sóc tận tâm mỗi ngày' },
+  { src: '/img/detail-a.jpg', alt: 'Bác sĩ thăm khám cho người bệnh', caption: 'Đồng hành cùng sức khỏe của bạn' },
+  { src: '/img/detail-b.jpg', alt: 'Bác sĩ trao đổi kết quả chẩn đoán', caption: 'Tư vấn rõ ràng, chủ động điều trị' },
+  { src: '/img/hero-a.jpg', alt: 'Bác sĩ sẵn sàng tư vấn', caption: 'Đặt lịch với bác sĩ phù hợp' },
+];
+
+function HeroCarousel() {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const total = heroSlides.length;
+  function move(direction) {
+    setActiveIndex(current => (current + direction + total) % total);
+  }
+  useEffect(() => {
+    if (paused) return undefined;
+    const timer = window.setInterval(() => move(1), 5200);
+    return () => window.clearInterval(timer);
+  }, [paused]);
+  return (
+    <div
+      className="home-hero__visual home-hero__carousel"
+      role="region"
+      aria-roledescription="carousel"
+      aria-label="Hình ảnh chăm sóc sức khỏe"
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setPaused(false); }}
+    >
+      <div className="home-hero__track" style={{ transform: `translateX(-${activeIndex * 100}%)` }}>
+        {heroSlides.map((slide, index) => (
+          <figure className="home-hero__slide" key={slide.src} aria-hidden={index !== activeIndex}>
+            <img src={slide.src} alt={slide.alt} loading={index === 0 ? 'eager' : 'lazy'} />
+            <figcaption>{slide.caption}</figcaption>
+          </figure>
+        ))}
+      </div>
+      <button className="home-hero__arrow home-hero__arrow--prev" type="button" onClick={() => move(-1)} aria-label="Ảnh trước">‹</button>
+      <button className="home-hero__arrow home-hero__arrow--next" type="button" onClick={() => move(1)} aria-label="Ảnh tiếp theo">›</button>
+      <div className="home-hero__dots" role="tablist" aria-label="Chọn ảnh">
+        {heroSlides.map((slide, index) => <button key={slide.src} type="button" role="tab" aria-selected={index === activeIndex} aria-label={`Xem ảnh ${index + 1}`} className={index === activeIndex ? 'home-hero__dot home-hero__dot--active' : 'home-hero__dot'} onClick={() => setActiveIndex(index)} />)}
+      </div>
+    </div>
+  );
 }
 
 function ServicePricesPage({ onNavigate }) {
@@ -337,16 +396,14 @@ function HomeDashboard({ user, onBook, onBrowseDoctors, onAppointments, onProfil
           <p className="home-hero__lede">Đặt lịch khám nhanh chóng với đội ngũ bác sĩ uy tín tại bệnh viện của bạn.</p>
           <button className="home-hero__cta" onClick={onBook}>Đặt lịch khám <span>→</span></button>
         </div>
-        <div className="home-hero__visual">
-          <img src="/img/umc-hospital-banner.png" alt="Bệnh viện Đại học Y Dược TP. Hồ Chí Minh" />
-        </div>
+        <HeroCarousel />
       </section>
 
       <section className="home-section shell">
         <div className="home-section__head"><div><p className="home-kicker">DỊCH VỤ CỦA BẠN</p><h2>Xin chào{user?.full_name ? `, ${user.full_name}` : ''} 👋</h2></div><button className="home-link" onClick={onBrowseDoctors}>Xem bác sĩ →</button></div>
         <div className="quick-grid">
-          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 ? onBook() : i === 2 ? onBrowseDoctors({ type: 'doctors' }) : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','questions','','news','reviews','prices','process'][i] })}>
-            <span className={`quick-card__icon quick-card__icon--${icon}`} aria-hidden="true">{icon === 'calendar' ? '▣' : icon === 'chat' ? '•••' : icon === 'doctor' ? '♙' : icon === 'news' ? '▤' : icon === 'rating' ? '☆' : icon === 'price' ? '₫' : icon === 'process' ? '✓' : '◉'}</span>
+          {quickActions.map(([icon, title, desc], i) => <button key={title} className="quick-card" onClick={() => i === 0 ? onBook() : i === 2 ? onBrowseDoctors({ type: 'doctors' }) : i === 7 ? onProfile() : onBrowseDoctors({ type: ['','questions','','notifications','reviews','prices','process'][i] })}>
+            <span className={`quick-card__icon quick-card__icon--${icon}`}><QuickActionIcon icon={icon} /></span>
             <span className="quick-card__title">{title}</span><span className="quick-card__desc">{desc}</span>
           </button>)}
         </div>
@@ -548,9 +605,10 @@ export default function App() {
         {visibleTab === 'prices' && <GroupedPricesPage onNavigate={navigate} />}
         {!profileRequired && visibleTab === 'doctors' && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={startBookingWithDoctor} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
         {visibleTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor} onSelect={setQuestionDoctor} onOpenAuth={openAuth} />}
+        {visibleTab === 'notifications' && <NotificationsPage user={user} onOpenAuth={openAuth} onNavigate={navigate} />}
         {visibleTab === 'account' && <PersonalProfile key={user?.id ?? 'guest'} user={user} required={profileRequired} onOpenAuth={openAuth} onUpdated={updated => { if (getStoredUser()?.id !== updated.id) return; setStoredUser(updated); setUser(updated); setSession(getSessionVersion()); }} />}
         {visibleTab === 'profile' && <PatientProfilePage user={user} profiles={patientProfiles} onProfilesChange={handleProfilesChange} onNavigate={navigate} onLogout={handleLogout} />}
-        {['ask', 'news', 'process'].includes(visibleTab) && <ContentPage type={visibleTab} onNavigate={navigate} />}
+        {['ask', 'process'].includes(visibleTab) && <ContentPage type={visibleTab} onNavigate={navigate} />}
         {visibleTab === 'reviews' && <ReviewPage user={user} onNavigate={navigate} onOpenAuth={openAuth} />}
         {visibleTab === 'my-appointments' && (
           <MyAppointments
