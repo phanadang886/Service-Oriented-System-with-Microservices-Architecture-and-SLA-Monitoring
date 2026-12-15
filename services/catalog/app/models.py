@@ -68,10 +68,24 @@ class DoctorQuestion(Base):
     doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=True)
     doctor_user_id = Column(String(36), nullable=True, index=True)
     patient_id = Column(String(36), nullable=False, index=True)
+    patient_name = Column(String(255), nullable=True)
     question = Column(Text, nullable=False)
     answer = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     answered_at = Column(DateTime(timezone=True))
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_by = Column(String(36), nullable=True)
+
+
+class DoctorQuestionReply(Base):
+    __tablename__ = "question_replies"
+
+    id = Column(String(36), primary_key=True)
+    question_id = Column(String(36), ForeignKey("doctor_questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    author_id = Column(String(36), nullable=True)
+    author_role = Column(String(20), nullable=False)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 
 class PatientRequest(Base):
@@ -91,6 +105,8 @@ class PatientRequest(Base):
     status = Column(String(16), nullable=False, server_default="PENDING", index=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     assigned_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_by = Column(String(36), nullable=True)
 
     department = relationship("Department", lazy="joined")
     doctor = relationship("Doctor", lazy="joined")

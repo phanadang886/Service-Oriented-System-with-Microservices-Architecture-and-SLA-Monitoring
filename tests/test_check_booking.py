@@ -42,8 +42,6 @@ async def test_booking_smoke_checks_persisted_notifications(cancel_status):
             bookings += 1
             if bookings == 4:
                 return httpx.Response(404)
-            if bookings == 2:
-                return httpx.Response(409, json={"code": "SLOT_TAKEN"})
             return httpx.Response(201, json={"id": appointment, "slot": {"id": slot}, "status": "CONFIRMED"},
                                   headers={"X-Request-ID": request.headers.get("X-Request-ID", "rebook")})
         if path == "/api/booking/appointments/my":

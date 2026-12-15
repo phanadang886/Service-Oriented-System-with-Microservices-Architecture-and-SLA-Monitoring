@@ -2,7 +2,7 @@
 
 ## 1. Bài toán và mục tiêu
 
-Hệ thống cho phép bệnh nhân xem danh mục bác sĩ, chọn khung giờ, đặt và hủy lịch khám. Bài toán chính là bảo đảm một khung giờ chỉ có tối đa một lịch đã xác nhận, kể cả khi nhiều người đặt đồng thời. Phần giám sát xác định hệ thống đáp ứng mục tiêu chất lượng đến mức tải nào và đánh giá phương án mở rộng.
+Hệ thống cho phép bệnh nhân xem danh mục bác sĩ, chọn khung giờ, đặt và hủy lịch khám. Bài toán chính là bảo đảm mỗi khung giờ chỉ nhận tối đa ba lịch đã xác nhận, kể cả khi nhiều người đặt đồng thời. Phần giám sát xác định hệ thống đáp ứng mục tiêu chất lượng đến mức tải nào và đánh giá phương án mở rộng.
 
 Phạm vi đề bài gồm tối thiểu bốn microservice, API Gateway, xác thực OAuth2/JWT, đóng gói Docker, SLO theo từng service, giám sát Prometheus/Grafana và kiểm thử tải bằng k6 hoặc Locust. Phần xác thực đã kiểm chứng trong dự án là đăng nhập phát JWT và dùng JWT Bearer. Xem mục 5 để biết số đo tải, điểm vi phạm SLO và giới hạn phép đo.
 
@@ -19,13 +19,13 @@ Nginx chuyển tiếp API công khai. Booking gọi Catalog qua mạng Docker đ
 
 Một instance PostgreSQL chứa bốn database logic. Cách bố trí này tiết kiệm tài nguyên trên máy demo, nhưng một sự cố PostgreSQL có thể ảnh hưởng cả bốn service. Khóa ngoại nội bộ nối khoa, bác sĩ và khung giờ trong Catalog. `doctor_id`, `slot_id` và `patient_id` trong Booking là tham chiếu theo API, không phải khóa ngoại xuyên database.
 
-Danh mục gồm 8 khoa và 60 bác sĩ từ nguồn công khai. Giá, tài khoản, khung giờ và lịch hẹn là dữ liệu mô phỏng. Khung giờ dài 30 phút, từ 08:00–11:00 và 14:00–17:00 trong 5 ngày làm việc. Xem [nguồn dữ liệu](../data/SOURCES.md) và [sơ đồ kiến trúc](architecture.md).
+Danh mục gồm 8 khoa và 60 bác sĩ từ nguồn công khai. Giá, tài khoản, khung giờ và lịch hẹn là dữ liệu mô phỏng. Khung giờ dài 30 phút, từ 08:00–11:00 và 14:00–17:00 trong 10 ngày làm việc. Xem [nguồn dữ liệu](../data/SOURCES.md) và [sơ đồ kiến trúc](architecture.md).
 
 ## 3. Quyết định kỹ thuật
 
 ### Chống tranh chấp khi đặt lịch
 
-Kiểm tra trước xem một slot đã được đặt hay chưa không bảo vệ được trước hai request đến đồng thời. PostgreSQL áp dụng `uniq_active_slot` trên `appointments(slot_id)` với điều kiện `status = 'CONFIRMED'`. Booking nhận lỗi vi phạm đúng index đó và trả `409 SLOT_TAKEN`. Sau khi hủy, lịch cũ vẫn được lưu với trạng thái `CANCELLED`; slot có thể đặt lại.
+Kiểm tra trước xem một slot đã được đặt hay chưa không bảo vệ được trước hai request đến đồng thời. Booking lấy khoá giao dịch theo `slot_id`, đếm lịch `CONFIRMED`, rồi ghi lịch mới nếu còn chỗ trong sức chứa 3 lịch khám theo yêu cầu. Khi đã đủ 3 lịch, API trả `409 SLOT_FULL`. Sau khi hủy, lịch cũ vẫn được lưu với trạng thái `CANCELLED`; slot có thể đặt lại. Revision `0007` đã bỏ chỉ mục `uniq_active_slot` từng chỉ cho phép một lịch mỗi slot.
 
 ### Phát sự kiện khi đặt hoặc hủy
 
@@ -46,9 +46,9 @@ Giới hạn mặc định trong Compose: Auth và Catalog mỗi replica `pool_s
 | Mốc | Phép thử | Kết quả quan sát được |
 |---|---|---|
 | Tuần 1 | Seed và chạy lại trên PostgreSQL | 8 khoa, 60 bác sĩ, 3.600 khung giờ, 12 tài khoản, 20 lịch hẹn. Lượt chạy lại không tăng số dòng. |
-| Tuần 1 | 10 kết nối PostgreSQL ghi cùng một slot | 1 commit, 9 lỗi `23505`, còn 1 dòng `CONFIRMED`. Đây là kết quả ở tầng DB. |
+| Tuần 1 | 10 kết nối PostgreSQL ghi cùng một slot | 1 commit, 9 lỗi `23505`, còn 1 dòng `CONFIRMED` (đo trước revision `0007`, khi sức chứa còn 1). Đây là kết quả ở tầng DB. |
 | Tuần 1 | Prometheus và scale | 4 service được scrape. Khi chạy 3 replica Booking, Prometheus nhận đủ 3 target Booking `UP`. |
-| Tuần 2 | Hai người đặt cùng slot qua Nginx | 1 HTTP `201`, 1 HTTP `409 SLOT_TAKEN`. Gửi slot thuộc bác sĩ khác trả `404`. |
+| Tuần 2 | Hai người đặt cùng slot qua Nginx | 1 HTTP `201`, 1 HTTP `409 SLOT_TAKEN` (đo trước revision `0007`, khi sức chứa còn 1). Gửi slot thuộc bác sĩ khác trả `404`. |
 | Tuần 2 | Quyền xem/hủy và đặt lại | Người khác xem hoặc hủy nhận `404`. Chủ lịch hủy nhận `200 CANCELLED`; hủy lại nhận `409`. Sau khi hủy, đặt lại cùng slot nhận `201`. |
 | Tuần 2 | Phát event và truy vết | Redis có `appointment.created` và `appointment.cancelled` theo thứ tự. ID `week2-6e8f63dc01-4-0` xuất hiện trong log Booking, Catalog, Auth và log relay. |
 | Tuần 2 | Redis gián đoạn | Tắt Redis trong lúc đặt và hủy: HTTP `201` và `200`, PostgreSQL giữ 2 dòng outbox. Bật lại Redis: nhận đủ 2 event theo thứ tự, outbox của lịch thử còn 0 dòng. |
@@ -145,7 +145,7 @@ Panel độ trễ dùng ngưỡng chung 200 ms và 400 ms, tức mốc chặt nh
 
 Khi chạy Locust hoặc k6, tăng tải, giữ tải đủ lâu để đo ổn định, rồi tăng tiếp đến khi vượt ngưỡng. Ghi RPS thực tế, P95, tỷ lệ 5xx, tỷ lệ `409`, CPU/RAM, số kết nối DB và độ dài hàng đợi. Ghi cả phiên bản mã nguồn, cấu hình pool, số replica và bộ dữ liệu dùng để đo. So sánh 1 và 3 replica Booking bằng cùng kịch bản với dữ liệu tương đương. Không dùng các request `409` do slot cạn để đại diện cho tải ghi thành công.
 
-Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, ảnh dashboard tại thời điểm đo, lần chạy Locust ba pha, mức tải bắt đầu vi phạm SLO của từng service, phép so sánh 1 với 3 replica Booking và phép thử 50 client cùng một slot (1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED`). Còn thiếu: lượt đo trên máy phát tải riêng để tách năng lực thiết kế khỏi giới hạn laptop.
+Đã có: metric hàng đợi và event xử lý của Notification, dashboard Grafana sáu panel, ảnh dashboard tại thời điểm đo, lần chạy Locust ba pha, mức tải bắt đầu vi phạm SLO của từng service, phép so sánh 1 với 3 replica Booking và phép thử 50 client cùng một slot (1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED`; đo trước revision `0007`, khi sức chứa còn 1). Còn thiếu: lượt đo trên máy phát tải riêng để tách năng lực thiết kế khỏi giới hạn laptop.
 
 ## 6. Hồ sơ và tiếp đón theo chi nhánh
 

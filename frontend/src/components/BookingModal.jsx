@@ -200,7 +200,7 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
             </div>
             <div className="field">
               <label className="field__label" htmlFor="booking-date">Ngày khám <span className="req">*</span></label>
-              <input id="booking-date" className="input" type="date" value={date ?? ''} min={today} required
+              <input id="booking-date" className="input" type="date" value={date ?? ''} min={today} max={clinicDateKey(Date.now() + 14 * 86400000)} required
                 disabled={saving} onChange={event => changeDate(event.target.value)} />
               <p className="field__hint">Giờ Việt Nam (UTC+7)</p>
             </div>

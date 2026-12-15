@@ -18,9 +18,9 @@
 |---|---|
 | Docker Compose | `docker compose config --quiet` trả mã `0`. Build và `up --wait` thành công với 10 thành phần: 4 service, Nginx, PostgreSQL, Redis, Prometheus, Grafana và frontend. Cả 4 service, PostgreSQL và Redis có health check `healthy`. |
 | Database-per-service | Một instance PostgreSQL có `auth_db`, `catalog_db`, `booking_db`, `notification_db`. Alembic ở Auth: `1522999f3520`; Catalog: `ebde18d25caa`; Booking: `0002`. `notification_db` tồn tại, chưa có bảng nghiệp vụ do migration Notification chưa có. |
-| Dòng 8 — Seed | Trên PostgreSQL thử nghiệm sau `--reset`: 8 khoa, 60 bác sĩ, 3.600 khung giờ, 12 tài khoản, 20 lịch hẹn (16 `CONFIRMED`, 4 `CANCELLED`). 3.600 = 60 bác sĩ × 5 ngày làm việc × 12 khung 30 phút/ngày. |
+| Dòng 8 — Seed | Trên PostgreSQL thử nghiệm sau `--reset`: 8 khoa, 60 bác sĩ, 3.600 khung giờ, 12 tài khoản, 20 lịch hẹn (16 `CONFIRMED`, 4 `CANCELLED`). 3.600 = 60 bác sĩ × 5 ngày làm việc × 12 khung 30 phút/ngày (bản seed 5 ngày; hiện mở rộng 10 ngày, 7.200 khung). |
 | Dòng 9 — Chạy lại | Lượt kiểm tra trong `--check-idempotent` in `DAT: luot 2 khong doi so ban ghi.` Một lần gọi script riêng sau đó, không `--reset`, cũng ghi `0 lich hen moi`; cả sáu số đếm giữ nguyên. Truy vấn `GROUP BY ... HAVING count(*) > 1` cho 0 nhóm trùng theo tên khoa, (khoa, tên bác sĩ), (bác sĩ, bắt đầu, kết thúc), email và `slot_id` của lịch `CONFIRMED`. |
-| Booking — Chặn đặt trùng ở DB | 10 kết nối PostgreSQL đồng thời thử ghi `CONFIRMED` cho cùng một `slot_id`: **1 commit, 9 bị từ chối** với SQLSTATE `23505` từ `uniq_active_slot`; còn đúng 1 dòng `CONFIRMED`. Sau khi hủy dòng đó trong giao dịch thử, ghi lịch xác nhận mới được; đọc thấy `[CANCELLED, CONFIRMED]`. Dọn dữ liệu thử, còn 0 dòng cho `slot_id` này. |
+| Booking — Chặn đặt trùng ở DB | 10 kết nối PostgreSQL đồng thời thử ghi `CONFIRMED` cho cùng một `slot_id`: **1 commit, 9 bị từ chối** với SQLSTATE `23505` từ `uniq_active_slot`; còn đúng 1 dòng `CONFIRMED` (đo trước revision `0007`, khi sức chứa còn 1). Sau khi hủy dòng đó trong giao dịch thử, ghi lịch xác nhận mới được; đọc thấy `[CANCELLED, CONFIRMED]`. Dọn dữ liệu thử, còn 0 dòng cho `slot_id` này. |
 | Auth qua Gateway | Đăng ký `201`; đăng nhập đúng `200` và có bearer JWT; `/api/auth/me` có token trả `200`, cùng ID với tài khoản vừa tạo. Sai mật khẩu trả `401 INVALID_CREDENTIALS`; `/me` thiếu token trả `401 UNAUTHORIZED`. |
 | Catalog qua Gateway | `departments`, `doctors`, `doctors/{id}/slots` trả `200`. Với `limit=2`, mỗi trang có 2 mục; tổng lần lượt là 8 khoa, 60 bác sĩ và 60 khung giờ của bác sĩ được chọn. Redis trả `PONG`; thấy 3 key `catalog:*` sau 3 lần đọc. |
 | Health và truy cập | Gateway `/health`, Booking và Notification `/health` qua gateway, frontend `/`, Prometheus `/-/ready` và Grafana `/api/health` đều trả HTTP `200`. Grafana báo tiến trình hoạt động; chưa kiểm chứng dashboard SLO. |
@@ -170,7 +170,7 @@ Chuẩn bị 50 tài khoản bằng `load/pool.py`, chọn một khung giờ ch�
 
 | Hạng mục | Kết quả |
 |---|---|
-| Phản hồi | 1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN` |
+| Phản hồi | 1 HTTP `201`, 49 HTTP `409 SLOT_TAKEN` (đo trước revision `0007`, khi sức chứa còn 1) |
 | PostgreSQL | đúng 1 dòng `CONFIRMED` cho `slot_id` |
 | Kết luận | đạt |
 
@@ -233,7 +233,7 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 
 - `pytest -q`: 58 ca đạt, không bỏ qua. Các ca tích hợp dùng PostgreSQL và Redis thật. Ca lịch bác sĩ kiểm tra quyền truy cập, phân trang, ranh giới ngày theo UTC+7 và loại email khỏi phản hồi.
 - `scripts/check_booking.py --gateway http://127.0.0.1:28080`: xác nhận quyền xem/hủy, đặt lại cùng khung giờ và hai bản ghi `SENT` qua API Notification.
-- 50 client cùng đặt một slot: 1 HTTP `201`, 49 `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED` trong PostgreSQL.
+- 50 client cùng đặt một slot: 1 HTTP `201`, 49 `409 SLOT_TAKEN`, đúng một dòng `CONFIRMED` trong PostgreSQL (đo trước revision `0007`, khi sức chứa còn 1).
 - Locust ba pha, 40 giây, từ 1 lên 4 rồi 8 người dùng: 293 request, 0 lỗi; 34 lượt đặt và 34 lượt hủy. Đây là kiểm tra luồng tải ở mức thấp; kết quả đo điểm gãy SLO vẫn ở mục tuần 4.
 
 ## 14/12/2026 — Mở rộng MedBooking bản web
@@ -241,7 +241,7 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 - Trên Compose project `slo-panh-fresh`, PostgreSQL áp dụng revision Booking `0004` và Catalog `9c8075df38b4`. `pytest` đạt 62 ca, không bỏ qua, gồm gửi câu hỏi đồng thời, hai phản hồi cạnh tranh và chấm điểm khi lịch bị hủy.
 - `node --test frontend/tests/session.test.js`: 2 ca đạt. Yêu cầu mới và phản hồi đang chờ đều bị từ chối nếu tài khoản đã đổi ở tab khác.
 - Build Vite thành công. Trên trình duyệt đã thử lọc phí, mở hồ sơ, mở hộp thoại đặt lịch, gửi câu hỏi và đọc phản hồi, sửa tên hiển thị, gửi điểm và xem điểm tổng hợp.
-- Các màn **Bảng giá**, **Hỏi bác sĩ** và **Cá nhân** không tràn ngang ở 320, 768, 1024 và 1440 px.
+- Các màn **Bảng giá**, **Hỏi tư vấn** và **Cá nhân** không tràn ngang ở 320, 768, 1024 và 1440 px.
 
 ## 14/12/2026 — Chặng 1 chi nhánh và tiếp đón
 
@@ -256,3 +256,37 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 - PostgreSQL áp dụng Auth revision `a3f89d5681c0`. `pytest` đạt 73 ca, không bỏ qua, trên stack Docker riêng. Backend từ chối lịch cá nhân với mã `PROFILE_INCOMPLETE` trước khi hoàn tất hồ sơ. Token nhận sau khi lưu hồ sơ giữ thời điểm hết hạn của token cũ.
 - Build React thành công. Hai ca kiểm thử phiên đăng nhập đều đạt.
 - Kiểm tra trên trình duyệt với dữ liệu hư cấu: đăng ký đưa người dùng thẳng đến **Cá nhân**; email đăng nhập chỉ đọc, các chức năng khác mở lại sau khi lưu đủ trường. `localStorage` không chứa điện thoại, ngày sinh hoặc địa chỉ trong dữ liệu phiên người dùng.
+
+## 15/12/2026 — Kiểm tra hệ thống sau khi gộp nhánh `Dong` và nạp dữ liệu
+
+- `pytest -q`: 65 ca đạt, 8 ca bỏ qua. Các ca bỏ qua cần biến môi trường trỏ stack thử (`TEST_BOOKING_*`, `TEST_NOTIFICATION_*`, `TEST_CATALOG_DB_URL`, ...), không phải lỗi.
+- Nạp lại dữ liệu mẫu: 8 khoa, 60 bác sĩ, 3.600 khung giờ, 12 tài khoản seed và 20 lịch hẹn. API qua gateway trả tổng 60 bác sĩ; bảng giá tải 927 mục.
+- Prometheus báo 7/7 target `up`; Grafana `/api/health` trả `database=ok`; frontend trả HTTP 200.
+- Sức chứa khung giờ: 4 tài khoản đặt đồng thời cùng một slot qua gateway cho **3 HTTP 201, 1 HTTP 409 SLOT_FULL**; PostgreSQL giữ đúng 3 dòng `CONFIRMED`. Hủy cả 3 lịch đưa số dòng xác nhận về 0.
+- Sửa lỗi hộp thoại đăng nhập: kéo chuột từ ô nhập ra ngoài rồi thả không còn đóng hộp thoại; chỉ đóng khi cả lúc nhấn và lúc thả đều ở ngoài khung. Hộp thoại có ảnh nền mờ từ `detail-b.jpg`.
+- Cập nhật tài liệu theo revision `0007`: bỏ mô tả unique index một lịch/slot, ghi sức chứa 3 và mã lỗi `SLOT_FULL`; bổ sung đặc tả API yêu cầu khám, phân công bác sĩ và sức chứa slot.
+## 15/12/2026 — Đặt lịch theo loại hình, Hỏi tư vấn và thao tác quản trị
+
+- Giao diện đăng ký chỉ tạo bệnh nhân: form còn họ tên, email, mật khẩu; không còn ô chọn vai trò và không có `#auth-role`.
+- Form đặt lịch chọn loại hình trước. **Khám tổng quát / định kỳ** ẩn chuyên khoa và bác sĩ, chỉ gửi ngày mong muốn; **Khám theo yêu cầu** hiện lại hai mục này. Gửi thử một yêu cầu tổng quát từ trình duyệt thành công và nhận mã yêu cầu.
+- Đổi tên **Hỏi bác sĩ** thành **Hỏi tư vấn** ở menu, trang chủ, hộp thư, nút trong hồ sơ bác sĩ và tài liệu.
+- Sửa lỗi hai hồ sơ hiện cùng lúc: mở hồ sơ bác sĩ rồi bấm ảnh tài khoản chỉ còn **Hồ sơ bệnh nhân**, không còn nội dung hồ sơ bác sĩ.
+- Quản trị: tạo tài khoản demo bằng `python scripts/seed_demo_admin.py --gateway-port 8080 --postgres-port 5432`; API tìm bệnh nhân trả danh sách phân trang đúng quyền quản trị. Đặt lịch hộ và hủy lịch hộ qua API trả `CONFIRMED` rồi `CANCELLED`; hủy lặp trả `409 ALREADY_CANCELLED`. Thao tác tương tự trên màn quản trị hiển thị thông báo thành công và trạng thái mới.
+- `pytest -q`: 65 ca đạt, 8 ca bỏ qua (thiếu biến môi trường stack tích hợp). Build React và Docker Compose thành công.
+## 15/12/2026 — Hộp yêu cầu quản trị và tra cứu bệnh nhân
+
+- Giao diện quản trị gom tin nhắn và yêu cầu khám vào một danh sách dạng thông báo, chia **Chưa xử lý**, **Đã xử lý**, **Tra cứu bệnh nhân**. Bỏ các tiêu đề riêng và dòng mô tả tự động cập nhật.
+- Thêm trạng thái xử lý cho từng câu hỏi và yêu cầu khám; **Đã xử lý yêu cầu** chuyển thẻ sang mục tương ứng, **Mở lại yêu cầu** đưa về danh sách chờ. Đã kiểm tra chuyển và mở lại trên trình duyệt.
+- Lọc theo ngày gửi và tên bệnh nhân. API trả đúng 1 câu hỏi trong ngày 15/12/2026, 0 câu hỏi ngoài khoảng và 1 câu khi lọc tên.
+- Tra cứu bệnh nhân theo họ tên, email, điện thoại, ngày sinh, giới tính, tỉnh/thành, phường/xã hoặc địa chỉ. Tìm bằng số `0332192717` trả đúng hồ sơ `test@gmail.com`; mở được bệnh nhân chưa gửi yêu cầu.
+- Tên người gửi được lưu khi tạo câu hỏi mới; câu hỏi cũ được điền tên từ Auth. Thẻ cũ trước đây hiện **Bệnh nhân**, nay hiện đúng tên.
+- Quản trị đổi lịch hộ: API giữ nguyên bệnh nhân, đổi bác sĩ/khung giờ trong một giao dịch, kiểm tra sức chứa và ghi event `appointment.rescheduled`. Kiểm tra đặt lịch, đổi sang ngày khác rồi hủy đều thành công; giao diện hiển thị ngày mới và thông báo thành công.
+- `pytest -q`: 65 ca đạt, 8 ca bỏ qua vì thiếu biến môi trường stack tích hợp. Build Docker Compose và frontend thành công.
+## 15/12/2026 — Giới hạn 14 ngày, phản hồi nối tiếp và tab quản trị
+
+- Đặt lịch, đặt hộ và đổi lịch chỉ nhận ngày trong **14 ngày**. Thử tạo khung giờ ngày 10/01/2027 rồi đặt: API trả `409 SLOT_OUT_OF_RANGE`. Ô ngày ở luồng bệnh nhân và quản trị có `min`/`max` tương ứng.
+- Seed mở rộng lên **10 ngày làm việc**: chạy lại nạp 7.200 khung giờ; migration Catalog áp dụng `b2c3d4e5f6a7`.
+- Thêm bảng `question_replies`; câu trả lời cũ được chuyển vào luồng. Gửi hai phản hồi liên tiếp qua API trả 3 mục (1 cũ + 2 mới), nội dung mới nhất giữ ở `answer`. Giao diện quản trị gửi phản hồi mới hiển thị ngay; bệnh nhân và bác sĩ thấy toàn bộ luồng.
+- Nút **Đã xử lý yêu cầu** nằm cuối trang chi tiết. Khi bấm: gửi phản hồi đang nhập, đặt lịch hộ nếu đã chọn đủ bác sĩ/ngày/giờ, rồi đóng yêu cầu. Thử trên trình duyệt: gửi phản hồi rồi bấm nút chuyển yêu cầu sang **Đã xử lý**; **Mở lại yêu cầu** đưa về **Chưa xử lý**.
+- Ba tab **Chưa xử lý**, **Đã xử lý**, **Tra cứu bệnh nhân** nằm trên thanh điều hướng; bỏ nút **Quản trị** và nút **Đăng xuất** lặp trong trang. Bấm lại đúng thẻ đang mở thì trang chi tiết đóng.
+- `pytest -q`: 65 ca đạt, 8 ca bỏ qua. Build frontend và Docker Compose thành công sau khi khởi động lại Docker Desktop.

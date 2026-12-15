@@ -20,7 +20,7 @@ function DoctorOverview({ doctor, onBook, onAsk }) {
         </div>
         <div className="feature-actions">
           <button className="btn btn--primary" onClick={() => onBook(doctor)}>Đặt lịch khám</button>
-          {doctor.accepts_questions && <button className="btn btn--secondary" onClick={() => onAsk(doctor)}>Hỏi bác sĩ</button>}
+          {doctor.accepts_questions && <button className="btn btn--secondary" onClick={() => onAsk(doctor)}>Hỏi tư vấn</button>}
         </div>
       </header>
       <div className="feature-grid">

@@ -103,7 +103,7 @@ def test_seed_reset_then_rerun_keeps_expected_totals(seed_cli, capsys):
     assert run("--reset", "--check-idempotent") == 0
     assert conns["auth"].execute("SELECT id FROM users WHERE id = 'stale'").fetchone() is None
     assert seed.verify(conns) == {
-        "departments": 8, "doctors": 60, "time_slots": 3600,
+        "departments": 8, "doctors": 60, "time_slots": 7200,
         "users": 12, "appointments": 20, "confirmed": 16,
     }
     assert "DAT:" in capsys.readouterr().out
@@ -214,7 +214,7 @@ def test_seed_keeps_same_window_on_later_day(seed_cli, monkeypatch):
     SeedClock.month = 12
     assert run() == 0
     counts = seed.verify(conns)
-    assert counts["time_slots"] == 3600
+    assert counts["time_slots"] == 7200
     assert counts["appointments"] == 20
 
 

@@ -217,31 +217,31 @@ Locust 2.48 nhận body form-encoded ở `/swarm`, không nhận JSON: gửi JSO
 
 ## 5. Ba bài toán khó và cách giải
 
-### 5.1 Chặn đặt trùng khung giờ
+### 5.1 Giới hạn sức chứa khung giờ
 
-**Bài toán:** 2 bệnh nhân cùng bấm đặt vào khung giờ 9:00 của bác sĩ Nam.
+**Bài toán:** nhiều bệnh nhân cùng bấm đặt vào khung giờ 9:00 của bác sĩ Nam. Một khung giờ nhận **tối đa 3 lịch khám theo yêu cầu**.
 
-**Cách giải:** ràng buộc do database tự canh, không phải do code canh.
+**Cách giải:** khoá giao dịch theo từng khung giờ rồi đếm trong cùng giao dịch.
 
 ```sql
-CREATE UNIQUE INDEX uniq_active_slot ON appointments(slot_id)
-WHERE status = 'CONFIRMED';
+SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0));
+SELECT count(*) FROM appointments
+WHERE slot_id = :slot_id AND status = 'CONFIRMED';
 ```
 
-**Đọc câu lệnh này:** trong bảng lịch hẹn, với mỗi khung giờ chỉ được có **tối đa một** dòng đang ở trạng thái `CONFIRMED`. Hai người cùng thêm thì một trong hai bị database từ chối.
+Nếu số lịch đã xác nhận đã đạt 3, Booking trả `409 SLOT_FULL`. Ngược lại thêm dòng `CONFIRMED` và ghi event trong cùng giao dịch. Khoá tự nhả khi commit hoặc rollback.
 
-**Vì sao tốt hơn `SELECT ... FOR UPDATE`:**
+**Vì sao không còn unique index một dòng:** revision `0007` bỏ `uniq_active_slot` để một khung giờ nhận tối đa 3 bệnh nhân. Đếm và ghi phải nằm trong cùng giao dịch có khoá; nếu đếm ngoài giao dịch, hai request song song cùng thấy còn chỗ.
 
-| | `FOR UPDATE` | Unique partial index |
+| | Đếm ngoài giao dịch | Đếm trong giao dịch + khoá theo slot |
 |---|---|---|
-| Có khoá dòng dữ liệu không | Có, chặn request khác cùng dòng | Không |
-| Tốc độ | Chậm hơn khi tranh chấp nhiều | Nhanh hơn |
-| Có cửa sổ thời gian mà 2 request cùng đọc trạng thái cũ không | Có, nếu viết sai thứ tự | Không, database tự chặn |
-| Ai bảo vệ | Code | Database, ai viết code mới cũng không bỏ qua |
+| Hai request cùng thấy còn chỗ | Có | Không, request sau chờ |
+| Ai bảo vệ | Code | Database |
+| Đổi sức chứa | Phải sửa nhiều nơi | Một hằng số và một câu SQL |
 
-Cách này còn dùng để **demo**: cho 50 người cùng đặt 1 slot, số booking thành công đúng bằng 1.
+Demo: 50 người cùng đặt một slot thì đúng **3 người nhận `201`**, 47 người nhận `409 SLOT_FULL`, và PostgreSQL giữ đúng 3 dòng `CONFIRMED`.
 
-Code phía API bắt lỗi `IntegrityError` rồi trả về `409 Conflict`.
+Replica đang chạy migration cũ vẫn có thể trả lỗi vi phạm `uniq_active_slot`; API ánh xạ lỗi đó sang `409 SLOT_FULL` để giao diện không nhận mã lỗi khác.
 
 ### 5.2 Xử lý event lỗi, event trùng
 
@@ -295,11 +295,13 @@ Nếu làm xong mà thấy Catalog vẫn đạt P95 < 80ms dễ dàng thì cache
 - **Lỗi 5xx**: lỗi do server (500, 502, 503). Lỗi do người dùng gửi sai (4xx) không tính.
 - **Độ mới thông báo**: từ lúc đặt lịch xong, bao lâu thì thông báo được gửi. Chỉ số này riêng cho phần xử lý nền.
 
-Dashboard Grafana gồm 4 biểu đồ:
-- Độ trễ: P50 / P90 / P95 / P99
+Dashboard Grafana gồm 6 panel:
+- Độ trễ: P50 / P90 / P95 / P99, ngưỡng riêng từng service
 - Lưu lượng: số request mỗi giây
 - Lỗi: tỷ lệ lỗi 5xx
 - Bão hòa: mức dùng CPU và RAM của từng container
+- Hàng đợi: số event đang chờ trong Redis Streams
+- Độ mới thông báo: P95 từ lúc đặt lịch tới lúc xử lý xong
 
 ---
 
@@ -338,9 +340,9 @@ Chỉ ghi số đo thật sau khi chạy, không dùng số ví dụ. Nếu GV h
 
 Nội dung báo cáo: tại mức tải nào P95 vượt ngưỡng, tỷ lệ lỗi tăng bao nhiêu, nguyên nhân ở đâu.
 
-### 7.5 Test chặn đặt trùng
+### 7.5 Test giới hạn sức chứa khung giờ
 
-Kịch bản riêng: 50 người cùng đặt 1 `slot_id`, kiểm tra số booking thành công đúng bằng 1.
+Kịch bản riêng: 50 người cùng đặt 1 `slot_id`, kiểm tra đúng 3 booking thành công, 47 `409 SLOT_FULL` và PostgreSQL giữ đúng 3 dòng `CONFIRMED`.
 
 Cách demo này chứng minh hệ thống **đúng**, không chỉ **nhanh**.
 
@@ -393,7 +395,7 @@ Xử lý tín hiệu này để ngập ngày làm xong request hiện tại rồ
 
 ### 9.5 Kiểm thử tự động
 
-`pytest` cho logic chính: đăng nhập, đặt lịch, chặn trùng.
+`pytest` cho logic chính: đăng nhập, đặt lịch, giới hạn sức chứa khung giờ.
 
 ### 9.6 Giám sát cả cổng vào
 
@@ -418,14 +420,21 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 1. **CORS** — cấu hình sẵn trong FastAPI. Không có thì trình duyệt chặn gọi API. Câu trả lời khi GV hỏi "vì sao cần": đây là chính sách bảo mật của trình duyệt.
 2. **Phân trang** — `?page=1&limit=20`. API trả cả 5000 bác sĩ một lệnh thì giao diện không làm được gì.
 
-**4 màn hình:**
+**Các màn hình hiện có:**
 
-| Màn hình | Người làm |
-|---|---|
-| Đăng nhập | Thành |
-| Danh sách bác sĩ (có lọc theo khoa) | Thành |
-| Đặt lịch (chọn khung giờ, xử lý 409) | Thành |
-| Xem lịch của tôi | Đông |
+| Màn hình | Nội dung | Người làm |
+|---|---|---|
+| Trang chủ | Lối tắt đặt lịch, hỏi bác sĩ, bảng giá, lịch sắp tới | Thành |
+| Đăng nhập / Đăng ký (hộp thoại) | Đăng nhập, tạo tài khoản bệnh nhân hoặc bác sĩ | Thành |
+| Danh sách và hồ sơ bác sĩ | Lọc theo khoa, tìm theo tên, xem hồ sơ, điểm đánh giá | Thành |
+| Đặt lịch | Chọn khám tổng quát/định kỳ hoặc theo yêu cầu; bác sĩ, khung giờ; xử lý 409 | Thành |
+| Lịch của tôi | Xem, hủy lịch, trạng thái tiếp đón, gửi đánh giá | Đông |
+| Bảng giá dịch vụ | Tra cứu 927 mục giá snapshot | Thành |
+| Hỏi tư vấn | Hộp thư bất đồng bộ, bộ phận tư vấn hoặc bác sĩ trả lời | Thành |
+| Đánh giá | Gửi điểm cho lịch đã khám, xem đánh giá công khai | Đông |
+| Cá nhân | Hồ sơ bắt buộc trước khi đặt lịch | Thành |
+| Tiếp đón | Lễ tân xem lịch theo chi nhánh, xác nhận check-in | Đông |
+| Quản trị | Hộp yêu cầu chưa/đã xử lý, tra cứu hồ sơ bệnh nhân, phân công, phản hồi, đặt/đổi/hủy lịch hộ | Thành |
 
 **Framework:** React + Vite. Không dùng Next.js — nó có phần render phía máy chủ và định tuyến phức tạp, nặng hơn thứ cần.
 
@@ -448,7 +457,7 @@ Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự s
 | **Service** | Auth + Catalog + cache Redis | Booking: đặt lịch, chặn trùng, hủy | Notification + retry + idempotent |
 | **Đo lường** | Nginx, rate limit, CORS | bucket Prometheus, chỉ số SLO, log mã định danh | prometheus.yml, Grafana, exporter |
 | **Kiểm thử** | — | Locust, tìm điểm gãy, mở rộng | pytest, test event trùng |
-| **Giao diện** | 3 màn hình: đăng nhập, danh sách bác sĩ, đặt lịch | — | 1 màn hình: xem lịch của tôi |
+| **Giao diện** | Ban đầu: đăng nhập, danh sách bác sĩ, đặt lịch; sau mở rộng trang chủ, bảng giá, hỏi bác sĩ, cá nhân, quản trị | — | Ban đầu: xem lịch của tôi; sau mở rộng đánh giá, tiếp đón |
 | **Tài liệu** | README cách chạy | đoạn kết quả + mở rộng trong báo cáo | viết phần chính của báo cáo |
 
 **Cân bằng:** cả ba người có cùng số nhóm việc chính — mỗi người một phần viết service, một phần vận hành, một phần kiểm thử. Không ai giữ cả 2 phần dễ và cả 2 phần khó.
@@ -465,7 +474,7 @@ Hai service CRUD của Thành nhẹ hơn một service tranh chấp của Panh v
 
 | Người | Khoảng giờ | Phần nặng nhất | Mức rủi ro trượt |
 |---|---|---|---|
-| Thành | ~75h | Giao diện 3 màn hình (~30h) | Trung bình. Người chưa viết React có thể mất 40h |
+| Thành | ~75h | Giao diện ban đầu 3 màn hình (~30h) | Trung bình. Người chưa viết React có thể mất 40h |
 | Panh | ~67h | Không có khối nào lớn — nhiều việc nhỏ, đều phải hiểu sâu | Thấp nhất. Không có phần nào may mắn mới xong |
 | Đông | ~60h | Grafana + viết báo cáo | Cao. Tuần 3 dễ trượt vì Prometheus và biểu đồ lạ |
 
@@ -511,18 +520,18 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 | Hạng mục | Tiêu chí nghiệm thu |
 |---|---|
 | Hồ sơ bác sĩ và bảng giá | Mở từ danh sách, tra cứu theo bác sĩ/chuyên khoa, dùng cùng mức phí Catalog và luồng đặt lịch. |
-| Hỏi bác sĩ | Bệnh nhân gửi câu hỏi riêng đến hồ sơ đã liên kết; bác sĩ nhận và trả lời trong hộp thư. |
+| Hỏi tư vấn | Bệnh nhân gửi câu hỏi cho bộ phận tư vấn hoặc hồ sơ bác sĩ đã liên kết; người nhận trả lời trong hộp thư. |
 | Đánh giá | Bệnh nhân gửi một điểm cho mỗi lịch đủ điều kiện. Hồ sơ chỉ hiển thị điểm tổng hợp. |
 | Thông tin cá nhân | Bệnh nhân và bác sĩ phải điền đủ hồ sơ để sử dụng các tính năng tài khoản. Email đăng nhập chỉ đọc. |
 | Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
 
 ### 12.2 Mở rộng nghiệp vụ phòng khám
 
-Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau.
+Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau. Thanh toán QR và đối soát giao dịch ngân hàng nằm trong hướng phát triển, chưa triển khai ở bản này.
 
 Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Auth quản lý hồ sơ trong `auth_db`; người dùng sửa hồ sơ của mình, còn email đăng nhập chỉ đọc. Lễ tân và quản trị không phải điền hồ sơ mở rộng. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
 
-Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
+Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Tạo tài khoản quản trị demo bằng `python scripts/seed_demo_admin.py --gateway-port 8080 --postgres-port 5432`; thông tin đăng nhập nằm trong `.pytest_cache/medbooking-admin-8080.json`. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
 
 ## 13. Rủi ro
 
@@ -654,12 +663,12 @@ Kết quả mong đợi trên DB trống hoặc sau `--reset`:
 |---|---|
 | `departments` | 8 |
 | `doctors` | 60 |
-| `time_slots` | 3600 (60 bác sĩ × 5 ngày × 12 khung) |
+| `time_slots` | 7200 (60 bác sĩ × 10 ngày × 12 khung) |
 | `users` | 12 (1 ADMIN, 1 DOCTOR, 10 PATIENT) |
 | `appointments` | 20 |
 
 Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
-Lần nạp đầu và `--reset` tạo khung giờ cho 5 ngày làm việc kế tiếp.
+Lần nạp đầu và `--reset` tạo khung giờ cho 10 ngày làm việc kế tiếp (khoảng 2 tuần).
 Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
 Khi khung giờ demo đã qua, dùng `python scripts/seed.py --start-date YYYY-MM-DD` trên DB demo để nạp đợt mới. Chọn ngày trong tương lai. Lệnh bổ sung khung giờ và lịch hẹn mẫu, giữ dữ liệu đã có.
 `--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
@@ -699,7 +708,7 @@ Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script bá
 
 Trên stack thử đã nạp dữ liệu, chạy `python scripts/check_booking.py --gateway http://localhost:18080` để kiểm tra đặt, hủy, đặt lại và bản ghi thông báo. Dùng địa chỉ gateway của stack thử vì lệnh tạo tài khoản và lịch hẹn.
 
-Mục **Hỏi bác sĩ** chỉ nhận câu hỏi cho hồ sơ có `user_id` liên kết với tài khoản `DOCTOR`. Để demo, dùng hồ sơ và tài khoản thử nghiệm, không dùng danh tính bác sĩ thật. Xem [cách chuẩn bị tài khoản trả lời](docs/giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ).
+Mục **Hỏi tư vấn** nhận câu hỏi cho bộ phận tư vấn hoặc hồ sơ có `user_id` liên kết với tài khoản `DOCTOR`. Để demo, dùng hồ sơ và tài khoản thử nghiệm, không dùng danh tính bác sĩ thật. Xem [cách chuẩn bị tài khoản trả lời](docs/giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ).
 
 ---
 

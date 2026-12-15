@@ -77,6 +77,12 @@ class PatientRequestView(BaseModel):
     status: Literal["PENDING", "ASSIGNED"]
     created_at: datetime
     assigned_at: datetime | None
+    resolved_at: datetime | None = None
+    resolved_by: str | None = None
+
+
+class InboxResolve(BaseModel):
+    resolved: bool = True
 
 
 class BranchCreate(BaseModel):

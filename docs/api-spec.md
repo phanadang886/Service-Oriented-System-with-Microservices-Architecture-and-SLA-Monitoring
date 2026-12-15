@@ -38,7 +38,7 @@ Authorization: Bearer <token>
 | 401 | Chưa đăng nhập, hoặc token hết hạn |
 | 403 | Đã đăng nhập nhưng không có quyền |
 | 404 | Không tìm thấy |
-| 409 | Xung đột dữ liệu — ví dụ khung giờ đã có người đặt |
+| 409 | Xung đột dữ liệu — ví dụ khung giờ đã đủ 3 lịch |
 | 422 | Dữ liệu sai định dạng (FastAPI tự trả về) |
 | 500 | Lỗi server |
 
@@ -46,8 +46,8 @@ Authorization: Bearer <token>
 
 ```json
 {
-  "detail": "Khung giờ này đã có người đặt",
-  "code": "SLOT_TAKEN"
+  "detail": "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu",
+  "code": "SLOT_FULL"
 }
 ```
 
@@ -134,7 +134,7 @@ Response `200`:
 
 Lỗi `401` code `INVALID_CREDENTIALS`. Cố ý trả chung thông báo cho sai email và sai mật khẩu, không nói rõ cái nào sai — tránh lộ thông tin email nào đã đăng ký.
 
-**Lưu ý demo:** có thể tự đăng ký `DOCTOR`. Để nhận câu hỏi hoặc xem lịch bác sĩ, tài khoản phải hoàn tất hồ sơ và được liên kết với hồ sơ bác sĩ trong Catalog. Xem [cách tạo bác sĩ demo](giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ). Các vai trò `ADMIN` và `RECEPTIONIST` không được cấp qua đăng ký công khai.
+**Lưu ý demo:** giao diện đăng ký chỉ tạo `PATIENT`; API đăng ký vẫn nhận `DOCTOR` cho kịch bản demo. Để nhận câu hỏi hoặc xem lịch bác sĩ, tài khoản phải hoàn tất hồ sơ và được liên kết với hồ sơ bác sĩ trong Catalog. Xem [cách tạo bác sĩ demo](giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ). Các vai trò `ADMIN` và `RECEPTIONIST` không được cấp qua đăng ký công khai.
 
 ### GET `/api/auth/me`
 
@@ -150,6 +150,12 @@ Thay đổi tên hiển thị của tài khoản đang đăng nhập: `{ "full_n
 - `PUT` dành cho `PATIENT` và `DOCTOR`. Gửi đủ `full_name`, `date_of_birth` (`YYYY-MM-DD`), `phone` (số di động Việt Nam, nhận `0` hoặc `+84`), `gender` (`MALE`, `FEMALE`, `OTHER`, `PREFER_NOT_TO_SAY`), `province`, `ward`, `address`. Không gửi email, vai trò hoặc mã người dùng.
 - Trả `200` với `{profile, session}`. `session` có cùng cấu trúc với đăng nhập: JWT mới giữ thời hạn cũ và mang `profile_complete: true`. JWT không chứa các trường hồ sơ mới. `GET /me` và đăng nhập cũng trả trạng thái hoàn tất nhưng không trả các trường riêng tư mới.
 - Lịch cá nhân, đặt/hủy lịch, lịch bác sĩ, đánh giá, hỏi đáp và thông báo cá nhân trả `403 PROFILE_INCOMPLETE` nếu JWT bệnh nhân hoặc bác sĩ chưa có `profile_complete: true`. API công khai vẫn đọc được. Lễ tân và quản trị dùng hồ sơ tài khoản đã được cấp, không bị chặn bởi bước này.
+
+### GET `/api/auth/admin/patients`
+
+Chỉ `ADMIN`. Tìm tài khoản bệnh nhân theo `q` (khớp một phần họ tên, email, điện thoại, giới tính, tỉnh/thành, phường/xã, địa chỉ hoặc ngày sinh), phân trang `page`, `limit` (tối đa 100). Trả `{items, total, page, limit}`; mỗi mục có `id`, `email`, `full_name`. Dùng cho màn đặt và hủy lịch hộ.
+
+`GET /api/auth/admin/patients/{patient_id}` trả hồ sơ đầy đủ các trường đã lưu: họ tên, email, ngày sinh, điện thoại, giới tính, tỉnh/thành, phường/xã, địa chỉ. Chỉ tài khoản `PATIENT`; sai mã trả `404 PATIENT_NOT_FOUND`.
 
 ### POST `/api/auth/receptionists`
 
@@ -265,9 +271,27 @@ Phản hồi hộp thư có `Cache-Control: no-store` và không chứa ID tài 
 - `GET` dùng JWT `PATIENT`, `DOCTOR` hoặc `ADMIN`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Quản trị viên xem hộp thư bệnh viện để tiếp nhận và phản hồi sau. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `status` (`PENDING` hoặc `ANSWERED`), `created_at`, `answered_at` (hoặc `null`).
 - `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid hoặc null", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `doctor_id` có thể bỏ qua/để `null` để gửi thẳng vào hộp thư bệnh viện; nếu chỉ định bác sĩ thì hồ sơ đó phải đang mở hộp thư hỏi đáp. Đây là thao tác tiếp nhận bất đồng bộ: API lưu câu hỏi và trả về trạng thái `PENDING`; bệnh viện/bác sĩ phản hồi sau qua hộp thư. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
 
+### GET `/api/catalog/admin/questions`, PUT `/api/catalog/admin/questions/{question_id}/resolve`
+
+Chỉ `ADMIN`. `GET` trả mọi câu hỏi (không giới hạn người nhận), lọc `q` theo tên người gửi hoặc nội dung, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang. Mỗi mục có `patient_id`, `patient_name`, `resolved_at`.
+
+`PUT .../resolve` nhận `{ "resolved": true }` để chuyển sang **Đã xử lý**, `false` để mở lại. Trả câu hỏi đã cập nhật.
+
+`POST /api/catalog/questions/{question_id}/replies` nhận `{ "body": "..." }` (2–1.000 ký tự) cho phép gửi **nhiều phản hồi**. `DOCTOR` phải là người nhận câu hỏi; `ADMIN` trả lời được mọi câu. Mỗi câu trả lời lưu riêng trong `replies`; trường `answer` giữ nội dung mới nhất để tương thích.
+
 ### PUT `/api/catalog/questions/{question_id}/answer`
 
 `DOCTOR` được liên kết với hồ sơ nhận câu hỏi hoặc `ADMIN` của bệnh viện có thể trả lời. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật và chuyển trạng thái sang `ANSWERED`; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
+
+### POST, GET `/api/catalog/patient-requests`
+
+`POST` chỉ dành cho `PATIENT` đã hoàn tất hồ sơ. Body `{ "patient_name": "Nguyễn Văn Nam", "patient_profile_id": "uuid hoặc null", "symptoms": "Đau đầu ba ngày", "consultation_type": "NORMAL", "department_id": "uuid hoặc null", "preferred_date": "2027-01-10" }`. `patient_name` dài 2–255 ký tự, `symptoms` dài 2–2.000 ký tự. Trả `201` với yêu cầu ở trạng thái `PENDING`. `GET` trả các yêu cầu `NORMAL` của chính người gọi, phân trang `page`, `limit` (tối đa 100).
+
+### GET `/api/catalog/admin/requests`, PUT `/api/catalog/admin/requests/{request_id}/assign`
+
+Chỉ `ADMIN` của bệnh viện. `GET` trả toàn bộ yêu cầu `NORMAL`, lọc `status=PENDING` hoặc `status=ASSIGNED`, `q` theo tên bệnh nhân, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang.
+
+`PUT /api/catalog/admin/requests/{request_id}/resolve` nhận `{ "resolved": true }` để chuyển yêu cầu sang **Đã xử lý**, hoặc `false` để mở lại. Phản hồi có `resolved_at`, `resolved_by`. `PUT` nhận `{ "doctor_id": "uuid" }`, gán bác sĩ đang hoạt động và chuyển trạng thái sang `ASSIGNED`; bác sĩ hoặc yêu cầu không tồn tại trả `404`. Mỗi mục gồm người bệnh, triệu chứng, khoa, ngày mong muốn, bác sĩ được gán, trạng thái và mốc thời gian.
 
 ---
 
@@ -284,6 +308,10 @@ Cổng 8003. Phụ trách: **người Panh**. Nghiệp vụ chính, có xử lý
   "note": "Khám tái"
 }
 ```
+
+`PATIENT` và `DOCTOR` đặt cho chính mình. `ADMIN` đặt hộ bằng cách thêm `patient_id`; bỏ trống trường này trả `422 PATIENT_REQUIRED`, còn người không phải quản trị gửi `patient_id` trả `403 FORBIDDEN`.
+
+Chỉ nhận khung giờ trong **14 ngày** tính từ hôm nay theo giờ Việt Nam; xa hơn trả `409 SLOT_OUT_OF_RANGE`. Áp dụng cho cả đặt lịch, đặt hộ và đổi lịch.
 
 Response `201`:
 ```json
@@ -304,10 +332,10 @@ Response `201`:
 Thứ tự xử lý:
 1. Kiểm tra người dùng đã đăng nhập với vai trò `PATIENT` hoặc `DOCTOR` và đã hoàn tất hồ sơ
 2. Kiểm tra khung giờ có tồn tại, chưa qua thời gian
-3. Thêm dòng `status = 'CONFIRMED'`
-4. Nếu bước 3 bị database từ chối (vi phạm unique partial index) → trả `409`, code `SLOT_TAKEN`
+3. Khoá giao dịch theo `slot_id`, đếm lịch `CONFIRMED` trong cùng giao dịch
+4. Nếu đã đủ 3 lịch → trả `409 SLOT_FULL`; ngược lại thêm dòng `CONFIRMED`
 
-**Không** kiểm tra "khung giờ còn trống không" rồi mới thêm. Hai request song song sẽ cùng thấy còn trống và cùng thêm, một cái bị database từ chối — đó là chuyện bình thường, xử lý bằng `409` là xong.
+Mỗi khung giờ nhận tối đa **3 lịch khám theo yêu cầu**. Khoá và phép đếm nằm trong cùng giao dịch; đếm ngoài giao dịch sẽ có cửa sổ hai request cùng thấy còn chỗ.
 
 Booking lưu lịch và event vào cùng một giao dịch. Tiến trình nền đưa event từ `booking_outbox` vào Redis Streams, kể cả khi Notification chưa chạy. Nếu Redis tạm ngừng, lịch vẫn được ghi và event chờ gửi trong PostgreSQL.
 
@@ -357,6 +385,16 @@ Khi tạo hồ sơ qua `POST /api/catalog/doctors`, quản trị viên đặt `u
 ```
 
 `patient_name` có thể là `null` với lịch cũ chưa lưu tên. API không trả email bệnh nhân.
+
+### GET `/api/booking/admin/appointments`, PATCH `/api/booking/admin/appointments/{appointment_id}/cancel`, PATCH `/api/booking/admin/appointments/{appointment_id}/reschedule`
+
+Chỉ `ADMIN`. `GET` lọc theo `patient_id`, `status`, phân trang; mỗi mục dùng cấu trúc lịch hẹn công khai kèm `checked_in_at`. `PATCH .../cancel` nhận `{ "reason": "..." }` tùy chọn; lịch đã hủy trả `409 ALREADY_CANCELLED`, lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Hủy ghi event `appointment.cancelled` như luồng của chủ lịch.
+
+`PATCH .../reschedule` nhận `{ "doctor_id": "uuid", "slot_id": "uuid" }`. Giữ nguyên bệnh nhân, đổi bác sĩ/khung giờ trong một giao dịch, kiểm tra sức chứa 3 lịch của khung giờ mới. Lịch đã hủy hoặc đã tiếp đón trả `409`; khung giờ mới đầy trả `409 SLOT_FULL`. Ghi event `appointment.rescheduled` để thông báo cho người bệnh.
+
+### GET `/api/booking/slots/capacity`
+
+API công khai. Nhận một hoặc nhiều `slot_id` (1–100). Trả cho mỗi khung giờ `{ "slot_id": "uuid", "confirmed_count": 2, "remaining": 1, "is_full": false }`. Sức chứa là 3 lịch `CONFIRMED` mỗi khung giờ; `remaining` không âm và `is_full` đúng khi đã đủ 3.
 
 ### GET, PUT `/api/booking/appointments/{appointment_id}/rating`
 
@@ -459,9 +497,10 @@ Tên stream lấy từ `BOOKING_EVENTS_STREAM` (mặc định `appointment_event
 |---|---|---|
 | `appointment.created` | Đặt lịch thành công | Bệnh nhân + bác sĩ |
 | `appointment.cancelled` | Hủy lịch | Bệnh nhân + bác sĩ |
+| `appointment.rescheduled` | Quản trị đổi lịch hộ | Bệnh nhân + bác sĩ |
 
 **Payload mang sẵn tên và email** để Notification không phải gọi sang service khác lấy lại. Đây là tranh chấp giữa tính độc lập của service và độ trễ.
-`patient_email` là email người đặt. `doctor_id` là ID danh mục; `doctor_user_id` là ID của tài khoản bác sĩ nếu đã liên kết, hoặc `null` với bác sĩ seed chưa có tài khoản. Event hủy có thêm `cancel_reason` (có thể `null`).
+`patient_email` là email người đặt. `doctor_id` là ID danh mục; `doctor_user_id` là ID của tài khoản bác sĩ nếu đã liên kết, hoặc `null` với bác sĩ seed chưa có tài khoản. Event hủy có thêm `cancel_reason` (có thể `null`). Event đổi lịch mang `start_time`, `doctor_name` và `department_name` mới.
 
 Booking gửi đối tượng trên dưới dạng JSON trong trường `event` của dòng Redis Stream. Khi hồ sơ bác sĩ có tài khoản Auth riêng, đặt UUID tài khoản trong `payload.doctor_user_id` để bác sĩ đăng nhập và xem được thông báo của mình. Trường `doctor_id` vẫn là UUID hồ sơ bác sĩ.
 

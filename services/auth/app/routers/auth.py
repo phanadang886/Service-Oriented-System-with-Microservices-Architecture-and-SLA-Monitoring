@@ -1,10 +1,10 @@
 import os
 
 import httpx
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
+from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from services.auth.app.database import get_db
 from services.auth.app.models import User, RoleEnum
@@ -56,6 +56,59 @@ async def provision_receptionist(
             raise AppException(409, "Email này đã được sử dụng", "EMAIL_EXISTS") from None
         raise
     return user
+
+
+@router.get("/admin/patients")
+async def search_patients(
+    user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+    q: str | None = Query(default=None, max_length=100),
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    stored = await db.scalar(select(User.role).where(User.id == user.id))
+    if stored != RoleEnum.ADMIN:
+        raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
+    filters = [User.role == RoleEnum.PATIENT]
+    term = (q or "").strip()
+    if term:
+        pattern = f"%{term}%"
+        filters.append(or_(
+            User.full_name.ilike(pattern), User.email.ilike(pattern),
+            User.phone.ilike(pattern), User.province.ilike(pattern),
+            User.ward.ilike(pattern), User.address.ilike(pattern),
+            User.gender.ilike(pattern), cast(User.date_of_birth, String).ilike(pattern),
+        ))
+    total = await db.scalar(select(func.count()).select_from(User).where(*filters))
+    rows = (await db.execute(
+        select(User).where(*filters).order_by(User.full_name, User.id)
+        .offset((page - 1) * limit).limit(limit)
+    )).scalars().all()
+    return {
+        "items": [{"id": row.id, "email": row.email, "full_name": row.full_name} for row in rows],
+        "total": total or 0, "page": page, "limit": limit,
+    }
+
+
+@router.get("/admin/patients/{patient_id}")
+async def patient_detail(
+    patient_id: str,
+    user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+):
+    stored = await db.scalar(select(User.role).where(User.id == user.id))
+    if stored != RoleEnum.ADMIN:
+        raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
+    account = await db.get(User, patient_id)
+    if account is None or account.role != RoleEnum.PATIENT:
+        raise AppException(404, "Không tìm thấy bệnh nhân", "PATIENT_NOT_FOUND")
+    return {
+        "id": account.id, "email": account.email, "full_name": account.full_name,
+        "date_of_birth": account.date_of_birth, "phone": account.phone,
+        "gender": account.gender, "province": account.province,
+        "ward": account.ward, "address": account.address,
+        "created_at": account.created_at,
+    }
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)

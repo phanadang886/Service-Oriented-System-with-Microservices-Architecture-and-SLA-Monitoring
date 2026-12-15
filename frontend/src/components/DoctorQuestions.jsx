@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { fetchDoctors, fetchQuestions, sendAnswer, sendQuestion } from '../api';
+import { fetchDoctors, fetchQuestions, sendQuestion, sendReply as sendReplyApi } from '../api';
 import { clinicDateKey, Notice, SkeletonRows, timeLabel } from './shared';
 import { useResource } from './useResource';
 
@@ -115,7 +115,7 @@ function QuestionThread({ entry, canAnswer, onSent, onOpenAuth }) {
     setBusy(true);
     setError('');
     try {
-      await sendAnswer(entry.id, answer.trim());
+      await sendReplyApi(entry.id, answer.trim());
       onSent();
     } catch (err) {
       setError(err.detail || 'Không gửi được câu trả lời. Vui lòng thử lại.');
@@ -134,8 +134,14 @@ function QuestionThread({ entry, canAnswer, onSent, onOpenAuth }) {
       </div>
       <p className="field__hint">{clinicDateKey(entry.created_at)} · {timeLabel(entry.created_at)}</p>
       <p className="question-text">{entry.question}</p>
-      {entry.answer && <div className="question-reply"><strong>Phản hồi từ bệnh viện</strong><p className="question-text">{entry.answer}</p></div>}
-      {canAnswer && entry.status !== 'ANSWERED' && !entry.answer && <FollowUpForm busy={busy} error={error} value={answer} setValue={setAnswer} onSubmit={reply}
+      {(entry.replies || []).map(item => (
+        <div className="question-reply" key={item.id}>
+          <strong>{item.author_role === 'ADMIN' ? 'Bệnh viện' : 'Bác sĩ'} · {timeLabel(item.created_at)}</strong>
+          <p className="question-text">{item.body}</p>
+        </div>
+      ))}
+      {!(entry.replies || []).length && entry.answer && <div className="question-reply"><strong>Phản hồi từ bệnh viện</strong><p className="question-text">{entry.answer}</p></div>}
+      {canAnswer && <FollowUpForm busy={busy} error={error} value={answer} setValue={setAnswer} onSubmit={reply}
         label="Câu trả lời" minLength={2} fieldId={`reply-${entry.id}`} button="Gửi phản hồi" />}
     </li>
   );
@@ -163,7 +169,7 @@ export default function DoctorQuestions({ user, selected, onSelect, onOpenAuth }
   return (
     <div className="shell page-block">
       <header className="page-head"><div><p className="eyebrow">Hộp thư riêng</p>
-        <h1>Hỏi bác sĩ</h1><p className="page-head__sub">Gửi câu hỏi để bệnh viện tiếp nhận và phản hồi sau về lịch khám, chuẩn bị trước buổi khám.</p></div></header>
+        <h1>Hỏi tư vấn</h1><p className="page-head__sub">Gửi câu hỏi về lịch khám, chi phí và chuẩn bị trước buổi khám. Bộ phận tư vấn hoặc bác sĩ sẽ phản hồi sau tại hộp thư này.</p></div></header>
       {!user && <div className="empty"><p>Đăng nhập để sử dụng hộp thư hỏi đáp.</p>
         <button className="btn btn--primary" onClick={onOpenAuth}>Đăng nhập</button></div>}
       {user && !isPatient && !isDoctor && <p>Hộp thư dành cho tài khoản bệnh nhân và bác sĩ.</p>}

@@ -12,12 +12,12 @@ import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
 import { createPatientRequest, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
-import { Notice, appointmentCode } from './components/shared';
+import { Notice, appointmentCode, clinicDateKey } from './components/shared';
 import './styles.css';
 
 const quickActions = [
   ['calendar', 'Đặt lịch khám', 'Chọn bác sĩ và khung giờ phù hợp'],
-  ['chat', 'Hỏi bác sĩ', 'Gửi câu hỏi và nhận tư vấn'],
+  ['chat', 'Hỏi tư vấn', 'Gửi câu hỏi và nhận tư vấn'],
   ['doctor', 'Bác sĩ', 'Tìm bác sĩ theo chuyên khoa'],
   ['news', 'Tin tức y tế', 'Kiến thức chăm sóc sức khỏe'],
   ['rating', 'Đánh giá', 'Chia sẻ trải nghiệm khám bệnh'],
@@ -42,7 +42,7 @@ function loadPatientProfiles(user) {
 }
 
 const contentPages = {
-  ask: { kicker: 'TƯ VẤN SỨC KHỎE', title: 'Hỏi bác sĩ', intro: 'Gửi câu hỏi để được định hướng chăm sóc sức khỏe trước khi đến khám.', cards: [['Tư vấn chuyên khoa', 'Chọn chuyên khoa phù hợp với vấn đề bạn đang quan tâm.', 'Đặt câu hỏi'], ['Câu hỏi thường gặp', 'Tìm câu trả lời nhanh về lịch khám, chuẩn bị hồ sơ và chi phí.', 'Xem câu hỏi']] },
+  ask: { kicker: 'TƯ VẤN SỨC KHỎE', title: 'Hỏi tư vấn', intro: 'Gửi câu hỏi để được định hướng chăm sóc sức khỏe trước khi đến khám.', cards: [['Tư vấn chuyên khoa', 'Chọn chuyên khoa phù hợp với vấn đề bạn đang quan tâm.', 'Đặt câu hỏi'], ['Câu hỏi thường gặp', 'Tìm câu trả lời nhanh về lịch khám, chuẩn bị hồ sơ và chi phí.', 'Xem câu hỏi']] },
   news: { kicker: 'KIẾN THỨC Y KHOA', title: 'Tin tức y tế', intro: 'Thông tin sức khỏe được chọn lọc để bạn chủ động chăm sóc bản thân.', cards: [['Chuẩn bị trước khi khám', 'Những giấy tờ và thông tin nên mang theo trong ngày hẹn.', 'Đọc bài viết'], ['Sống khỏe mỗi ngày', 'Gợi ý thói quen nhỏ giúp theo dõi sức khỏe đều đặn hơn.', 'Đọc bài viết'], ['Chuyên khoa nổi bật', 'Tìm hiểu các dịch vụ và chuyên khoa đang được quan tâm.', 'Xem chuyên khoa']] },
   reviews: { kicker: 'TRẢI NGHIỆM NGƯỜI BỆNH', title: 'Đánh giá', intro: 'Chia sẻ trải nghiệm của bạn để dịch vụ khám ngày càng tốt hơn.', cards: [['Đánh giá lịch hẹn', 'Bạn chỉ có thể đánh giá những lịch đã hoàn tất.', 'Xem lịch đã khám'], ['Tiêu chí đánh giá', 'Thái độ phục vụ, thời gian chờ và chất lượng tư vấn.', 'Xem chi tiết']] },
   prices: { kicker: 'CHI PHÍ THAM KHẢO', title: 'Bảng giá dịch vụ', intro: 'Tham khảo phí khám theo bác sĩ và chuyên khoa trước khi đặt lịch.', cards: [['Khám chuyên khoa', 'Mức phí hiển thị trên hồ sơ bác sĩ và được chốt tại thời điểm đặt.', 'Xem bác sĩ'], ['Dịch vụ cận lâm sàng', 'Phí xét nghiệm và chẩn đoán hình ảnh được bệnh viện công bố riêng.', 'Xem hướng dẫn']] },
@@ -127,10 +127,10 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
     // snapshot here instead of keeping the previous department filter.
     fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => setDoctors([]));
   }
-  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && departmentId);
+  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && (mode === 'normal' || departmentId));
   async function next() {
     if (submitting) return;
-    if (!canContinue) { setError('Vui lòng chọn hình thức khám, ngày và chuyên khoa.'); return; }
+    if (!canContinue) { setError(mode === 'requested' ? 'Vui lòng chọn ngày và chuyên khoa.' : 'Vui lòng chọn loại hình khám và ngày.'); return; }
     setError('');
     if (step === 1) {
       setStep(2);
@@ -181,7 +181,30 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
         <section className="booking-card"><div className="booking-card__heading"><h2>Chọn người đi khám</h2><button type="button" className="home-link" onClick={onManageProfiles}>＋ Quản lý hồ sơ</button></div><div className="booking-profile-options">{profiles.map(profile => <button type="button" className={`patient-chip ${patientProfileId === profile.id ? 'patient-chip--active' : ''}`} key={profile.id} onClick={() => setPatientProfileId(profile.id)}><span className="patient-chip__avatar">{(profile.administrative?.fullName || '?').slice(0, 1).toUpperCase()}</span><span><strong>{profile.administrative?.fullName || 'Chưa đặt tên'}</strong><small>{profile.relation || 'Người thân'}</small></span><span className="patient-chip__check">{patientProfileId === profile.id ? '✓' : ''}</span></button>)}</div>{selectedPatientProfile && <p className="booking-profile-note">Bạn đang đặt lịch cho <strong>{selectedPatientProfile.administrative?.fullName}</strong>.</p>}</section>
         <section className="booking-card"><h2>Mô tả & Triệu chứng</h2><textarea className="textarea booking-symptoms" value={symptoms} onChange={event => setSymptoms(event.target.value)} placeholder="Mô tả rõ triệu chứng bệnh của bạn (ví dụ: Ho sốt 2 ngày nay, đau bụng vùng thượng vị...)" /><label className="upload-box"><span>＋</span><strong>Đính kèm ảnh</strong><small>Tối đa 3 ảnh</small><input type="file" accept="image/*" multiple /></label><p className="booking-hint">ⓘ Cung cấp chi tiết triệu chứng giúp bệnh viện phân loại chuyên khoa phù hợp hơn.</p></section>
       </> : <>
-        <section className="booking-card booking-fields booking-fields--stack"><label className="field"><span className="field__label">Ngày hẹn khám</span><span className="date-input-wrap"><input className="input" type="text" inputMode="numeric" maxLength="10" placeholder="dd/mm/yyyy" value={appointmentDateInput} onChange={event => handleDateInput(event.target.value)} /><button type="button" className="date-picker-button" aria-label="Mở lịch chọn ngày" onClick={openDatePicker}>▦</button><input ref={datePickerRef} className="date-picker-native" type="date" value={appointmentDate} min={new Date().toISOString().slice(0, 10)} aria-label="Mở lịch chọn ngày" onChange={event => { setAppointmentDate(event.target.value); setAppointmentDateInput(event.target.value ? event.target.value.split('-').reverse().join('/') : ''); }} /></span></label><div className="field doctor-picker-field"><span className="field__label">Chọn bác sĩ <small>(Tùy chọn)</small></span><button type="button" className="select doctor-picker-trigger" aria-expanded={doctorOpen} onClick={openDoctorPicker}>{selectedDoctor ? `${selectedDoctor.title} ${selectedDoctor.full_name}` : 'Chọn bác sĩ (nếu có)'}<span>⌄</span></button>{doctorOpen && <div className="doctor-picker-menu"><input className="input" autoFocus placeholder="Nhập tên bác sĩ để tìm" value={doctorQuery} onChange={event => setDoctorQuery(event.target.value)} /> <div className="doctor-picker-results">{visibleDoctors.length ? visibleDoctors.map(doctor => <button type="button" key={doctor.id} onClick={() => { setDoctorId(doctor.id); setDepartmentId(doctor.department?.id || ''); setMode('requested'); setDoctorOpen(false); setDoctorQuery(''); }}><strong>{doctor.title} {doctor.full_name}</strong><small>{doctor.department?.name || 'Đa khoa'}</small></button>) : <p>Không tìm thấy bác sĩ phù hợp.</p>}</div></div>}</div><label className="field field--with-action"><span className="field__label">Chọn chuyên khoa {doctorId && <small>(Tự động theo bác sĩ)</small>}</span><button className="ai-button" type="button">✦ AI Tư vấn</button><select className="select" disabled={Boolean(doctorId)} value={departmentId} onChange={event => setDepartmentId(event.target.value)}><option value="">Nhấn để xem và chọn khoa</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label><label className="field"><span className="field__label">Loại hình khám {doctorId && <small>(Tự động theo bác sĩ)</small>}</span><select className="select" disabled={Boolean(doctorId)} value={mode} onChange={event => setMode(event.target.value)}><option value="">Chọn loại hình khám</option><option value="normal">Khám thông thường</option><option value="requested">Khám theo yêu cầu</option></select></label><div className="booking-summary"><span>Triệu chứng: {symptoms ? `${symptoms.slice(0, 90)}${symptoms.length > 90 ? '…' : ''}` : 'Chưa cung cấp'}</span></div></section>
+        <section className="booking-card booking-fields booking-fields--stack">
+          <label className="field">
+            <span className="field__label">Loại hình khám</span>
+            <select className="select" value={mode} onChange={event => {
+              const next = event.target.value;
+              setMode(next);
+              if (next === 'normal') { setDoctorId(''); setDepartmentId(''); setDoctorOpen(false); }
+            }}>
+              <option value="">Chọn loại hình khám</option>
+              <option value="normal">Khám tổng quát / định kỳ</option>
+              <option value="requested">Khám theo yêu cầu</option>
+            </select>
+          </label>
+          <label className="field">
+            <span className="field__label">{mode === 'requested' ? 'Ngày khám' : 'Ngày mong muốn'}</span>
+            <span className="date-input-wrap"><input className="input" type="text" inputMode="numeric" maxLength="10" placeholder="dd/mm/yyyy" value={appointmentDateInput} onChange={event => handleDateInput(event.target.value)} /><button type="button" className="date-picker-button" aria-label="Mở lịch chọn ngày" onClick={openDatePicker}>▦</button><input ref={datePickerRef} className="date-picker-native" type="date" value={appointmentDate} min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} aria-label="Mở lịch chọn ngày" onChange={event => { setAppointmentDate(event.target.value); setAppointmentDateInput(event.target.value ? event.target.value.split('-').reverse().join('/') : ''); }} /></span>
+          </label>
+          {mode === 'requested' && <>
+            <div className="field doctor-picker-field"><span className="field__label">Bác sĩ <small>(Tùy chọn)</small></span><button type="button" className="select doctor-picker-trigger" aria-expanded={doctorOpen} onClick={openDoctorPicker}>{selectedDoctor ? `${selectedDoctor.title} ${selectedDoctor.full_name}` : 'Chọn bác sĩ (nếu có)'}<span>⌄</span></button>{doctorOpen && <div className="doctor-picker-menu"><input className="input" autoFocus placeholder="Nhập tên bác sĩ để tìm" value={doctorQuery} onChange={event => setDoctorQuery(event.target.value)} /> <div className="doctor-picker-results">{visibleDoctors.length ? visibleDoctors.map(doctor => <button type="button" key={doctor.id} onClick={() => { setDoctorId(doctor.id); setDepartmentId(doctor.department?.id || ''); setMode('requested'); setDoctorOpen(false); setDoctorQuery(''); }}><strong>{doctor.title} {doctor.full_name}</strong><small>{doctor.department?.name || 'Đa khoa'}</small></button>) : <p>Không tìm thấy bác sĩ phù hợp.</p>}</div></div>}</div>
+            <label className="field"><span className="field__label">Chuyên khoa {doctorId && <small>(Tự động theo bác sĩ)</small>}</span><select className="select" disabled={Boolean(doctorId)} value={departmentId} onChange={event => setDepartmentId(event.target.value)}><option value="">Chọn chuyên khoa</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
+          </>}
+          {mode === 'normal' && <p className="field__hint">Bệnh viện tiếp nhận yêu cầu, phân công bác sĩ phù hợp và liên hệ xác nhận lịch. Chưa có giờ khám cố định.</p>}
+          <div className="booking-summary"><span>Triệu chứng: {symptoms ? `${symptoms.slice(0, 90)}${symptoms.length > 90 ? '…' : ''}` : 'Chưa cung cấp'}</span></div>
+        </section>
       </>}
       {error && <p className="booking-error" role="alert">{error}</p>}<button className="booking-next" disabled={submitting} onClick={next}>{submitting ? 'Đang gửi yêu cầu…' : step === 1 ? 'Tiếp tục' : 'Xác nhận thông tin'} <span>→</span></button>
     </div>
@@ -311,6 +334,7 @@ export default function App() {
     const role = getStoredUser()?.role;
     return role === 'RECEPTIONIST' ? 'reception' : role === 'ADMIN' ? 'admin' : 'home';
   });
+  const [adminTab, setAdminTab] = useState('pending');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [bookingFlow, setBookingFlow] = useState(false);
@@ -364,6 +388,7 @@ export default function App() {
     setUser(null);
     setSession(getSessionVersion());
     setActiveTab('home');
+    setAdminTab('pending');
     setDoctorId(null);
     setQuestionDoctor(null);
     setSelectedDoctor(null);
@@ -389,6 +414,7 @@ export default function App() {
       setSelectedDoctor(null);
       setQuestionDoctor(null);
       setDoctorId(null);
+      setAdminTab('pending');
       setActiveTab('admin');
     } else if (activeTab === 'reception') {
       setActiveTab('home');
@@ -438,6 +464,8 @@ export default function App() {
   function openPatientProfiles() {
     if (!user) { openAuth(); return; }
     setActiveTab(profileRequired ? 'account' : 'profile');
+    setDoctorId(null);
+    setSelectedDoctor(null);
   }
 
   function openDoctorProfile(id) {
@@ -452,7 +480,7 @@ export default function App() {
         patient_profile_id: data.patientProfileId,
         symptoms: data.symptoms || 'Chưa cung cấp triệu chứng',
         consultation_type: 'NORMAL',
-        department_id: data.departmentId,
+        department_id: data.mode === 'requested' ? data.departmentId || null : null,
         preferred_date: data.appointmentDate,
       });
       setBookingSuccess(request);
@@ -476,9 +504,10 @@ export default function App() {
     <div className="app">
       <Navbar
         user={user}
-        activeTab={visibleTab}
+        activeTab={user?.role === 'ADMIN' ? adminTab : visibleTab}
         profileRequired={profileRequired}
         setActiveTab={navigate}
+        onAdminTab={next => { setActiveTab('admin'); setAdminTab(next); }}
         onOpenAuth={openAuth}
         onProfile={openPatientProfiles}
         onLogout={handleLogout}
@@ -487,10 +516,10 @@ export default function App() {
       <main className="app__main" id="main-content" tabIndex={-1}>
         {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} bookingSuccess={bookingSuccess} />}
         {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />}
-        {visibleTab === 'admin' && user?.role === 'ADMIN' && <AdminDashboard user={user} onLogout={handleLogout} />}
+        {visibleTab === 'admin' && user?.role === 'ADMIN' && <AdminDashboard user={user} tab={adminTab} />}
         {visibleTab === 'doctors' && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} onSelectDoctor={startBookingWithDoctor} onViewDoctor={openDoctorProfile} /></div>}
         {visibleTab === 'prices' && <GroupedPricesPage onNavigate={navigate} />}
-        {!profileRequired && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={startBookingWithDoctor} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
+        {!profileRequired && visibleTab === 'doctors' && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={startBookingWithDoctor} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}
         {visibleTab === 'questions' && <DoctorQuestions key={session} user={user} selected={questionDoctor} onSelect={setQuestionDoctor} onOpenAuth={openAuth} />}
         {visibleTab === 'account' && <PersonalProfile key={user?.id ?? 'guest'} user={user} required={profileRequired} onOpenAuth={openAuth} onUpdated={updated => { if (getStoredUser()?.id !== updated.id) return; setStoredUser(updated); setUser(updated); setSession(getSessionVersion()); }} />}
         {visibleTab === 'profile' && <PatientProfilePage user={user} profiles={patientProfiles} onProfilesChange={handleProfilesChange} onNavigate={navigate} onLogout={handleLogout} />}

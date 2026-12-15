@@ -14,7 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.booking.app.database import get_db
-from services.booking.app.dependencies import booking_snapshot, doctor_schedule_slots
+from services.booking.app.dependencies import booking_snapshot, doctor_schedule_slots, patient_account
 from services.booking.app.events import enqueue
 from services.booking.app.models import appointments
 from services.common.auth import require_role
@@ -23,8 +23,9 @@ from services.common.schemas import CurrentUser, PaginationResponse
 
 router = APIRouter(prefix="/api/booking", tags=["Booking"])
 DB = Annotated[AsyncSession, Depends(get_db)]
-User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
+User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN"], complete_profile=True))]
 Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
+Admin = Annotated[CurrentUser, Depends(require_role(["ADMIN"]))]
 CLINIC_TZ = timezone(timedelta(hours=7))
 REQUESTED_SLOT_CAPACITY = 3
 
@@ -33,10 +34,16 @@ class AppointmentCreate(BaseModel):
     doctor_id: UUID
     slot_id: UUID
     note: str | None = Field(default=None, max_length=1000)
+    patient_id: UUID | None = None
 
 
 class AppointmentCancel(BaseModel):
     reason: str | None = Field(default=None, max_length=1000)
+
+
+class AdminReschedule(BaseModel):
+    doctor_id: UUID
+    slot_id: UUID
 
 
 class SlotCapacity(BaseModel):
@@ -188,6 +195,17 @@ async def doctor_schedule(
 async def create_appointment(body: AppointmentCreate, request: Request, user: User, db: DB):
     patient_id = owner_id(user)
     snapshot = await booking_snapshot(request, body.doctor_id, body.slot_id)
+    if user.role == "ADMIN":
+        if body.patient_id is None:
+            raise AppException(422, "Chọn bệnh nhân cần đặt lịch hộ", "PATIENT_REQUIRED")
+        account = await patient_account(request, body.patient_id)
+        if account.role != "PATIENT":
+            raise AppException(404, "Không tìm thấy bệnh nhân", "PATIENT_NOT_FOUND")
+        patient_id = account.id
+        snapshot["patient_name"] = account.full_name
+        snapshot["patient_email"] = account.email
+    elif body.patient_id is not None:
+        raise AppException(403, "Chỉ quản trị viên được đặt lịch hộ", "FORBIDDEN")
     try:
         async with db.begin():
             # Serialize bookings for the same slot. Counting existing rows alone
@@ -282,4 +300,102 @@ async def cancel_appointment(appointment_id: UUID, request: Request, user: User,
                 raise AppException(409, "Không thể hủy lịch đã tiếp đón", "ALREADY_CHECKED_IN")
             raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
         await enqueue(db, row, "appointment.cancelled", request.state.request_id)
+    return public_appointment(row)
+
+
+@router.get("/admin/appointments")
+async def admin_appointments(
+    user: Admin,
+    db: DB,
+    patient_id: UUID | None = None,
+    status: Literal["PENDING", "CONFIRMED", "CANCELLED"] | None = None,
+    page: int = Query(default=1, ge=1),
+    limit: int = Query(default=20, ge=1, le=100),
+):
+    filters = []
+    if patient_id is not None:
+        filters.append(appointments.c.patient_id == patient_id)
+    if status:
+        filters.append(appointments.c.status == status)
+    total = await db.scalar(select(func.count()).select_from(appointments).where(*filters))
+    rows = (await db.execute(select(appointments).where(*filters).order_by(
+        appointments.c.scheduled_at.desc().nullslast(),
+        appointments.c.created_at.desc(), appointments.c.id,
+    ).offset((page - 1) * limit).limit(limit))).mappings()
+    return {"items": [public_appointment(row) for row in rows], "total": total or 0, "page": page, "limit": limit}
+
+
+@router.patch("/admin/appointments/{appointment_id}/cancel")
+async def admin_cancel_appointment(
+    appointment_id: UUID, request: Request, user: Admin, db: DB, body: AppointmentCancel | None = None,
+):
+    criteria = (appointments.c.id == appointment_id,)
+    async with db.begin():
+        existing = (await db.execute(select(appointments).where(*criteria))).mappings().one_or_none()
+    if existing is None:
+        raise not_found()
+    if existing["status"] == "CANCELLED":
+        raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+    if existing["checked_in_at"] is not None:
+        raise AppException(409, "Không thể hủy lịch đã tiếp đón", "ALREADY_CHECKED_IN")
+    snapshot = existing["snapshot"] or dict.fromkeys(
+        ("start_time", "doctor_name", "department_name", "price", "doctor_user_id", "patient_name", "patient_email")
+    )
+    async with db.begin():
+        row = (await db.execute(update(appointments).where(
+            *criteria, appointments.c.status != "CANCELLED", appointments.c.checked_in_at.is_(None),
+        ).values(status="CANCELLED", snapshot=snapshot, cancel_reason=body.reason if body else None)
+            .returning(appointments))).mappings().one_or_none()
+        if row is None:
+            current = (await db.execute(select(appointments.c.checked_in_at).where(*criteria))).one_or_none()
+            if current is None:
+                raise not_found()
+            if current.checked_in_at is not None:
+                raise AppException(409, "Không thể hủy lịch đã tiếp nhận", "ALREADY_CHECKED_IN")
+            raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+        await enqueue(db, row, "appointment.cancelled", request.state.request_id)
+    return public_appointment(row)
+@router.patch("/admin/appointments/{appointment_id}/reschedule")
+async def admin_reschedule_appointment(
+    appointment_id: UUID, body: AdminReschedule, request: Request, user: Admin, db: DB,
+):
+    criteria = (appointments.c.id == appointment_id,)
+    async with db.begin():
+        existing = (await db.execute(select(appointments).where(*criteria))).mappings().one_or_none()
+    if existing is None:
+        raise not_found()
+    if existing["status"] == "CANCELLED":
+        raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
+    if existing["checked_in_at"] is not None:
+        raise AppException(409, "Không thể đổi lịch đã tiếp đón", "ALREADY_CHECKED_IN")
+    snapshot = await booking_snapshot(request, body.doctor_id, body.slot_id)
+    previous = existing["snapshot"] or {}
+    snapshot["patient_name"] = previous.get("patient_name") or "Bệnh nhân"
+    snapshot["patient_email"] = previous.get("patient_email")
+    try:
+        async with db.begin():
+            await db.execute(text(
+                "SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0))"
+            ), {"slot_id": str(body.slot_id)})
+            confirmed_count = await db.scalar(select(func.count()).select_from(appointments).where(
+                appointments.c.slot_id == body.slot_id,
+                appointments.c.status == "CONFIRMED",
+                appointments.c.id != appointment_id,
+            ))
+            if confirmed_count >= REQUESTED_SLOT_CAPACITY:
+                raise AppException(
+                    409, "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu", "SLOT_FULL",
+                )
+            row = (await db.execute(update(appointments).where(*criteria).values(
+                doctor_id=body.doctor_id, slot_id=body.slot_id, snapshot=snapshot,
+                branch_id=UUID(snapshot["branch_id"]),
+                scheduled_at=datetime.fromisoformat(snapshot["start_time"]),
+            ).returning(appointments))).mappings().one()
+            await enqueue(db, row, "appointment.rescheduled", request.state.request_id)
+    except IntegrityError as exc:
+        original = exc.orig.__cause__ or exc.orig
+        constraint = getattr(original, "constraint_name", None)
+        if constraint == "uniq_active_slot":
+            raise AppException(409, "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu", "SLOT_FULL") from exc
+        raise
     return public_appointment(row)

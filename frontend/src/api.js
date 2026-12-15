@@ -185,9 +185,13 @@ export function fetchMyPatientRequests({ page = 1, limit = 20, signal } = {}) {
   return apiRequest(`/catalog/patient-requests?page=${page}&limit=${limit}`, { signal });
 }
 
-export function fetchAdminPatientRequests({ page = 1, limit = 50, status, signal } = {}) {
+export function fetchAdminPatientRequests({ page = 1, limit = 50, status, q, date_from, date_to, resolved, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   if (status) params.set('status', status);
+  if (q) params.set('q', q);
+  if (date_from) params.set('date_from', date_from);
+  if (date_to) params.set('date_to', date_to);
+  if (resolved !== undefined) params.set('resolved', String(resolved));
   return apiRequest(`/catalog/admin/requests?${params}`, { signal });
 }
 
@@ -205,6 +209,12 @@ export function sendQuestion(id, doctor_id, question) {
 export function sendAnswer(id, answer) {
   return apiRequest(`/catalog/questions/${encodeURIComponent(id)}/answer`, {
     method: 'PUT', body: JSON.stringify({ answer }),
+  });
+}
+
+export function sendReply(id, body) {
+  return apiRequest(`/catalog/questions/${encodeURIComponent(id)}/replies`, {
+    method: 'POST', body: JSON.stringify({ body }),
   });
 }
 
@@ -255,5 +265,65 @@ export async function cancelAppointment(appointment_id) {
   return await apiRequest(`/booking/appointments/${appointment_id}/cancel`, {
     method: 'PATCH',
     body: JSON.stringify({ reason: 'Bệnh nhân yêu cầu hủy' })
+  });
+}
+
+// ---------------------------------------------
+// Admin: đặt và hủy lịch hộ bệnh nhân
+// ---------------------------------------------
+export function fetchAdminPatients(q = '', signal) {
+  const params = new URLSearchParams({ page: 1, limit: 100 });
+  if (q.trim()) params.set('q', q.trim());
+  return apiRequest(`/auth/admin/patients?${params}`, { signal });
+}
+
+export function fetchAdminAppointments({ patient_id, status, page = 1, limit = 20, signal } = {}) {
+  const params = new URLSearchParams({ page, limit });
+  if (patient_id) params.set('patient_id', patient_id);
+  if (status) params.set('status', status);
+  return apiRequest(`/booking/admin/appointments?${params}`, { signal });
+}
+
+export function adminBookAppointment(patient_id, doctor_id, slot_id, note = '') {
+  return apiRequest('/booking/appointments', {
+    method: 'POST',
+    body: JSON.stringify({ patient_id, doctor_id, slot_id, note }),
+  });
+}
+
+export function adminCancelAppointment(appointment_id, reason = 'Quản trị viên hủy hộ') {
+  return apiRequest(`/booking/admin/appointments/${encodeURIComponent(appointment_id)}/cancel`, {
+    method: 'PATCH', body: JSON.stringify({ reason }),
+  });
+}
+
+export function fetchAdminQuestions({ q, date_from, date_to, resolved, page = 1, limit = 100, signal } = {}) {
+  const params = new URLSearchParams({ page, limit });
+  if (q) params.set('q', q);
+  if (date_from) params.set('date_from', date_from);
+  if (date_to) params.set('date_to', date_to);
+  if (resolved !== undefined) params.set('resolved', String(resolved));
+  return apiRequest(`/catalog/admin/questions?${params}`, { signal });
+}
+
+export function resolveAdminQuestion(question_id, resolved = true) {
+  return apiRequest(`/catalog/admin/questions/${encodeURIComponent(question_id)}/resolve`, {
+    method: 'PUT', body: JSON.stringify({ resolved }),
+  });
+}
+
+export function resolveAdminRequest(request_id, resolved = true) {
+  return apiRequest(`/catalog/admin/requests/${encodeURIComponent(request_id)}/resolve`, {
+    method: 'PUT', body: JSON.stringify({ resolved }),
+  });
+}
+
+export function fetchAdminPatient(patient_id, signal) {
+  return apiRequest(`/auth/admin/patients/${encodeURIComponent(patient_id)}`, { signal });
+}
+
+export function adminRescheduleAppointment(appointment_id, doctor_id, slot_id) {
+  return apiRequest(`/booking/admin/appointments/${encodeURIComponent(appointment_id)}/reschedule`, {
+    method: 'PATCH', body: JSON.stringify({ doctor_id, slot_id }),
   });
 }

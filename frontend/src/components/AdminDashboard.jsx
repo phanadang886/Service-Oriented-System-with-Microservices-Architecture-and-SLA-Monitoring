@@ -1,94 +1,194 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  adminBookAppointment,
+  adminCancelAppointment,
+  adminRescheduleAppointment,
   assignPatientRequest,
+  fetchAdminAppointments,
+  fetchAdminPatient,
   fetchAdminPatientRequests,
+  fetchAdminPatients,
+  fetchAdminQuestions,
+  fetchDoctorSlots,
   fetchDoctors,
-  fetchQuestions,
-  sendAnswer,
+  resolveAdminQuestion,
+  resolveAdminRequest,
+  sendReply as sendReplyApi,
 } from '../api';
 import { Notice, SkeletonRows, clinicDateKey, timeLabel } from './shared';
 
-function formatDate(value) {
-  if (!value) return 'Chưa chọn ngày';
+function displayDate(value) {
+  if (!value) return 'Chưa cập nhật';
   return new Date(`${value}T00:00:00+07:00`).toLocaleDateString('vi-VN');
 }
 
-export default function AdminDashboard({ user, onLogout }) {
-  const [requests, setRequests] = useState([]);
-  const [requestTotal, setRequestTotal] = useState(0);
-  const [doctors, setDoctors] = useState([]);
-  const [questions, setQuestions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [assignment, setAssignment] = useState({});
-  const [reply, setReply] = useState({});
-  const [busy, setBusy] = useState('');
-  const [flash, setFlash] = useState('');
-  const [lastUpdated, setLastUpdated] = useState(null);
+function when(value) {
+  if (!value) return '';
+  return `${timeLabel(value)} · ${clinicDateKey(value)}`;
+}
 
-  const load = useCallback(async ({ silent = false } = {}) => {
-    if (!silent) setLoading(true);
+function appointmentWhen(item) {
+  return item.slot?.start_time ? when(item.slot.start_time) : 'Chưa có giờ';
+}
+
+function statusLabel(item) {
+  if (item.checked_in_at) return 'Đã tiếp đón';
+  if (item.status === 'CONFIRMED') return 'Đã xác nhận';
+  if (item.status === 'CANCELLED') return 'Đã hủy';
+  return item.status;
+}
+
+function PatientFacts({ patient }) {
+  if (!patient) return null;
+  const rows = [
+    ['Họ tên', patient.full_name], ['Email', patient.email],
+    ['Điện thoại', patient.phone], ['Ngày sinh', patient.date_of_birth ? displayDate(patient.date_of_birth) : null],
+    ['Giới tính', patient.gender], ['Tỉnh/thành', patient.province],
+    ['Phường/xã', patient.ward], ['Địa chỉ', patient.address],
+  ].filter(([, value]) => value);
+  return (
+    <dl className="admin-facts">
+      {rows.map(([label, value]) => <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}
+    </dl>
+  );
+}
+
+export default function AdminDashboard({ user, tab }) {
+  const [filters, setFilters] = useState({ q: '', from: '', to: '' });
+  const [applied, setApplied] = useState({ q: '', from: '', to: '' });
+  const [tickets, setTickets] = useState([]);
+  const [patients, setPatients] = useState([]);
+  const [patientQuery, setPatientQuery] = useState('');
+  const [patientsSearched, setPatientsSearched] = useState(false);
+  const [doctors, setDoctors] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [detail, setDetail] = useState(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const [flash, setFlash] = useState('');
+  const [answer, setAnswer] = useState('');
+  const [assignment, setAssignment] = useState('');
+  const [book, setBook] = useState({ doctor: '', date: '', slot: '' });
+  const [bookSlots, setBookSlots] = useState([]);
+  const [reschedule, setReschedule] = useState(null);
+
+  useEffect(() => {
+    fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => {});
+  }, []);
+
+  const loadTickets = useCallback(async () => {
+    if (tab === 'patients') return;
+    setLoading(true);
     setError('');
     try {
-      const [requestData, doctorData, questionData] = await Promise.all([
-        fetchAdminPatientRequests({ page: 1, limit: 100 }),
-        fetchDoctors({ page: 1, limit: 100 }),
-        fetchQuestions(1, undefined, 100),
+      const resolved = tab === 'resolved';
+      const params = { page: 1, limit: 100, resolved, q: applied.q, date_from: applied.from, date_to: applied.to };
+      const [requests, questions] = await Promise.all([
+        fetchAdminPatientRequests(params), fetchAdminQuestions(params),
       ]);
-      setRequests(requestData.items || []);
-      setRequestTotal(requestData.total || 0);
-      setDoctors(doctorData.items || []);
-      setQuestions(questionData.items || []);
-      setAssignment(current => Object.fromEntries((requestData.items || []).map(item => [item.id, current[item.id] || item.doctor_id || ''])));
-      setLastUpdated(new Date());
+      const merged = [
+        ...(requests.items || []).map(item => ({
+          kind: 'request', id: item.id, patient_id: item.patient_id, patient_name: item.patient_name,
+          body: item.symptoms, created_at: item.created_at, resolved_at: item.resolved_at, raw: item,
+        })),
+        ...(questions.items || []).map(item => ({
+          kind: 'question', id: item.id, patient_id: item.patient_id,
+          patient_name: item.patient_name || 'Bệnh nhân', body: item.question,
+          created_at: item.created_at, resolved_at: item.resolved_at, raw: item,
+        })),
+      ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+      setTickets(merged);
     } catch (err) {
-      setError(err.detail || 'Không tải được dữ liệu quản trị.');
+      setError(err.detail || 'Không tải được danh sách yêu cầu.');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tab, applied]);
+
+  useEffect(() => { loadTickets(); }, [loadTickets]);
 
   useEffect(() => {
-    load();
-    const timer = window.setInterval(() => load({ silent: true }), 10000);
-    const refreshWhenVisible = () => {
-      if (document.visibilityState === 'visible') load({ silent: true });
-    };
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
-    };
-  }, [load]);
-
-  async function assign(item) {
-    const doctorId = assignment[item.id];
-    if (!doctorId || busy) return;
-    setBusy(`request:${item.id}`);
+    setSelected(null);
+    setDetail(null);
     setError('');
     setFlash('');
+    if (tab === 'patients') searchPatients();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
+  function applyFilters(event) {
+    event.preventDefault();
+    setApplied({ ...filters });
+  }
+
+  async function searchPatients(event) {
+    event?.preventDefault();
+    setBusy('patients');
+    setError('');
     try {
-      const updated = await assignPatientRequest(item.id, doctorId);
-      setRequests(current => current.map(entry => entry.id === updated.id ? updated : entry));
-      setFlash(`Đã phân công ${updated.doctor_name || 'bác sĩ'} cho ${updated.patient_name}.`);
+      const data = await fetchAdminPatients(patientQuery);
+      setPatients(data.items || []);
+      setPatientsSearched(true);
     } catch (err) {
-      setError(err.detail || 'Không phân công được bác sĩ.');
+      setError(err.detail || 'Không tìm được bệnh nhân.');
     } finally {
       setBusy('');
     }
   }
 
-  async function answer(question) {
-    const text = String(reply[question.id] || '').trim();
-    if (text.length < 2 || busy) return;
-    setBusy(`question:${question.id}`);
+  function toggleCustomer(target) {
+    const sameTicket = selected?.ticket?.id === target.ticket?.id && selected?.ticket?.kind === target.ticket?.kind;
+    if (selected?.patientId === target.patientId && sameTicket) {
+      setSelected(null);
+      setDetail(null);
+      return;
+    }
+    openCustomer(target);
+  }
+
+  async function openCustomer({ patientId, ticket = null }) {
+    setSelected({ patientId, ticket });
+    setDetail(null);
+    setAnswer('');
+    setAssignment(ticket?.kind === 'request' ? (ticket.raw.doctor_id || '') : '');
+    setBook({ doctor: '', date: '', slot: '' });
+    setBookSlots([]);
+    setReschedule(null);
+    setDetailLoading(true);
     setError('');
-    setFlash('');
     try {
-      const updated = await sendAnswer(question.id, text);
-      setQuestions(current => current.map(entry => entry.id === updated.id ? updated : entry));
-      setReply(current => ({ ...current, [question.id]: '' }));
-      setFlash('Đã gửi phản hồi cho người bệnh.');
+      const [patient, appointments] = await Promise.all([
+        fetchAdminPatient(patientId).catch(() => null),
+        fetchAdminAppointments({ patient_id: patientId, limit: 100 }),
+      ]);
+      setDetail({ patient, appointments: appointments.items || [] });
+    } catch (err) {
+      setError(err.detail || 'Không tải được hồ sơ bệnh nhân.');
+    } finally {
+      setDetailLoading(false);
+    }
+  }
+
+  async function reloadAppointments() {
+    if (!selected) return;
+    const data = await fetchAdminAppointments({ patient_id: selected.patientId, limit: 100 });
+    setDetail(current => current ? { ...current, appointments: data.items || [] } : current);
+  }
+
+  async function sendReply() {
+    if (!selected?.ticket || selected.ticket.kind !== 'question') return;
+    const text = answer.trim();
+    if (text.length < 2 || busy) return;
+    setBusy('reply');
+    setError('');
+    try {
+      const updated = await sendReplyApi(selected.ticket.id, text);
+      setSelected(current => current ? { ...current, ticket: { ...current.ticket, raw: updated } } : current);
+      setAnswer('');
+      setFlash('Đã gửi phản hồi cho bệnh nhân.');
+      await loadTickets();
     } catch (err) {
       setError(err.detail || 'Không gửi được phản hồi.');
     } finally {
@@ -96,65 +196,342 @@ export default function AdminDashboard({ user, onLogout }) {
     }
   }
 
+  async function processResolved() {
+    if (!selected?.ticket || busy) return;
+    setBusy('process');
+    setError('');
+    try {
+      if (selected.ticket.kind === 'question' && answer.trim().length >= 2) {
+        await sendReplyApi(selected.ticket.id, answer.trim());
+        setAnswer('');
+      }
+      if (book.doctor && book.date && book.slot) {
+        await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
+        setBook({ doctor: '', date: '', slot: '' });
+        setBookSlots([]);
+      }
+      if (selected.ticket.kind === 'question') await resolveAdminQuestion(selected.ticket.id, true);
+      else await resolveAdminRequest(selected.ticket.id, true);
+      setFlash('Đã xử lý yêu cầu.');
+      setSelected(null);
+      setDetail(null);
+      await loadTickets();
+    } catch (err) {
+      setError(err.detail || 'Chưa xử lý được yêu cầu.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function assignDoctor() {
+    if (!selected?.ticket || !assignment || busy) return;
+    setBusy('assign');
+    setError('');
+    try {
+      await assignPatientRequest(selected.ticket.id, assignment);
+      setFlash('Đã phân công bác sĩ cho yêu cầu.');
+      await openCustomer({ patientId: selected.patientId, ticket: selected.ticket });
+      await loadTickets();
+    } catch (err) {
+      setError(err.detail || 'Không phân công được bác sĩ.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function setResolved(resolved) {
+    if (!selected?.ticket || busy) return;
+    setBusy('resolve');
+    setError('');
+    try {
+      if (selected.ticket.kind === 'question') await resolveAdminQuestion(selected.ticket.id, resolved);
+      else await resolveAdminRequest(selected.ticket.id, resolved);
+      setFlash(resolved ? 'Đã chuyển yêu cầu sang mục Đã xử lý.' : 'Đã mở lại yêu cầu.');
+      setSelected(null);
+      setDetail(null);
+      await loadTickets();
+    } catch (err) {
+      setError(err.detail || 'Không cập nhật được trạng thái yêu cầu.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function loadSlots(doctor, date, target) {
+    if (!doctor || !date) {
+      if (target === 'book') setBookSlots([]);
+      if (target === 'reschedule') setReschedule(current => current ? { ...current, slots: [] } : current);
+      return;
+    }
+    try {
+      const data = await fetchDoctorSlots(doctor, date);
+      const items = (data.items || []).filter(slot => slot.is_available);
+      if (target === 'book') setBookSlots(items);
+      else setReschedule(current => current ? { ...current, slots: items } : current);
+    } catch (err) {
+      setError(err.detail || 'Không tải được khung giờ.');
+    }
+  }
+
+  async function bookForPatient(event) {
+    event.preventDefault();
+    if (!selected || !book.doctor || !book.slot || busy) return;
+    setBusy('book');
+    setError('');
+    try {
+      await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
+      setFlash('Đã đặt lịch hộ bệnh nhân.');
+      setBook({ doctor: '', date: '', slot: '' });
+      setBookSlots([]);
+      await reloadAppointments();
+    } catch (err) {
+      setError(err.detail || 'Không đặt được lịch hộ.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function cancelAppointment(item) {
+    if (busy) return;
+    setBusy(`cancel:${item.id}`);
+    setError('');
+    try {
+      await adminCancelAppointment(item.id);
+      setFlash('Đã hủy lịch hộ bệnh nhân.');
+      await reloadAppointments();
+    } catch (err) {
+      setError(err.detail || 'Không hủy được lịch.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  async function submitReschedule(event) {
+    event.preventDefault();
+    if (!reschedule?.slot || !reschedule.doctor || busy) return;
+    setBusy('reschedule');
+    setError('');
+    try {
+      await adminRescheduleAppointment(reschedule.appointmentId, reschedule.doctor, reschedule.slot);
+      setFlash('Đã đổi lịch hộ bệnh nhân.');
+      setReschedule(null);
+      await reloadAppointments();
+    } catch (err) {
+      setError(err.detail || 'Không đổi được lịch.');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const ticket = selected?.ticket ?? null;
+  const patient = detail?.patient;
+  const appointments = detail?.appointments || [];
+
   return (
     <div className="shell page-block admin-page">
       <header className="page-head admin-page__head">
         <div>
           <p className="eyebrow">Khu vực quản trị</p>
-          <h1>Quản lý yêu cầu người bệnh</h1>
-          <p className="page-head__sub">Xin chào {user?.full_name || 'quản trị viên'}. Phân loại yêu cầu khám và hỗ trợ tin nhắn trong một nơi.</p>
+          <h1>Quản lý yêu cầu</h1>
+          <p className="page-head__sub">Theo dõi tin nhắn, yêu cầu khám và lịch hẹn của bệnh nhân.</p>
         </div>
-        <button className="btn btn--secondary" onClick={onLogout}>Đăng xuất</button>
       </header>
 
-      {error && <Notice tone="error" title="Không tải được dữ liệu"><button className="btn btn--secondary btn--sm" onClick={load}>Thử lại</button></Notice>}
+      {error && <Notice tone="error" title="Chưa thực hiện được">{error}</Notice>}
       {flash && <Notice tone="ok">{flash}</Notice>}
 
-      <div className="admin-stats">
-        <div className="admin-stat"><strong>{requestTotal}</strong><span>Yêu cầu khám thông thường</span></div>
-        <div className="admin-stat"><strong>{requests.filter(item => item.status === 'PENDING').length}</strong><span>Đang chờ phân công</span></div>
-        <div className="admin-stat"><strong>{questions.filter(item => item.status !== 'ANSWERED' && !item.answer).length}</strong><span>Câu hỏi chờ phản hồi</span></div>
-      </div>
+      {tab !== 'patients' && (
+        <form className="admin-filters" onSubmit={applyFilters}>
+          <input className="input" type="search" placeholder="Tên bệnh nhân" value={filters.q}
+            onChange={event => setFilters({ ...filters, q: event.target.value })} />
+          <label className="admin-filter-date">Từ ngày<input className="input" type="date" value={filters.from}
+            onChange={event => setFilters({ ...filters, from: event.target.value })} /></label>
+          <label className="admin-filter-date">Đến ngày<input className="input" type="date" value={filters.to}
+            onChange={event => setFilters({ ...filters, to: event.target.value })} /></label>
+          <button className="btn btn--secondary" type="submit">Lọc</button>
+          <button className="btn btn--primary" type="button" onClick={loadTickets}>Làm mới</button>
+        </form>
+      )}
 
-      {loading ? <SkeletonRows rows={4} label="Đang tải khu vực quản trị" /> : (
-        <div className="admin-grid">
-          <section className="feature-panel admin-panel" aria-labelledby="admin-requests-title">
-            <div className="section-head"><div><p className="home-kicker">KHÁM THÔNG THƯỜNG</p><h2 id="admin-requests-title">Yêu cầu người bệnh</h2><p className="field__hint">Tự động cập nhật mỗi 10 giây{lastUpdated ? ` · lần cuối ${lastUpdated.toLocaleTimeString('vi-VN')}` : ''}</p></div><button className="btn btn--secondary btn--sm" onClick={load}>Làm mới</button></div>
-            {!requests.length && <div className="empty"><p>Chưa có yêu cầu đang chờ xử lý.</p></div>}
-            <div className="admin-request-list">
-              {requests.map(item => (
-                <article className="admin-request" key={item.id}>
-                  <div className="admin-request__head"><div><h3>{item.patient_name}</h3><p className="field__hint">Gửi lúc {clinicDateKey(item.created_at)} · {timeLabel(item.created_at)}</p></div><span className={`badge badge--${item.status === 'ASSIGNED' ? 'confirmed' : 'pending'}`}>{item.status === 'ASSIGNED' ? 'Đã phân công' : 'Chờ phân công'}</span></div>
-                  <p className="admin-request__symptoms">{item.symptoms}</p>
-                  <p className="admin-request__meta">Ngày mong muốn: {formatDate(item.preferred_date)} · Chuyên khoa: {item.department_name || 'Chưa chọn'}</p>
-                  <div className="admin-request__assign">
-                    <select className="select" value={assignment[item.id] || ''} onChange={event => setAssignment(current => ({ ...current, [item.id]: event.target.value }))}>
-                      <option value="">Chọn bác sĩ phân công</option>
-                      {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật chuyên khoa'}</option>)}
-                    </select>
-                    <button className="btn btn--primary" disabled={!assignment[item.id] || busy === `request:${item.id}`} onClick={() => assign(item)}>{busy === `request:${item.id}` ? 'Đang lưu…' : 'Phân công'}</button>
-                  </div>
-                  {item.doctor_name && <p className="field__hint">Bác sĩ hiện tại: <strong>{item.doctor_name}</strong></p>}
-                </article>
-              ))}
-            </div>
-          </section>
+      {tab === 'patients' && (
+        <form className="admin-filters" onSubmit={searchPatients}>
+          <input className="input" type="search" value={patientQuery}
+            placeholder="Tên, email, điện thoại, ngày sinh, địa chỉ…"
+            onChange={event => setPatientQuery(event.target.value)} />
+          <button className="btn btn--secondary" type="submit">{busy === 'patients' ? 'Đang tìm…' : 'Tìm bệnh nhân'}</button>
+        </form>
+      )}
 
-          <section className="feature-panel admin-panel" aria-labelledby="admin-messages-title">
-            <div className="section-head"><div><p className="home-kicker">HỎI ĐÁP BẤT ĐỒNG BỘ</p><h2 id="admin-messages-title">Câu hỏi người bệnh</h2><p className="field__hint">Tự động cập nhật mỗi 10 giây; bệnh viện có thể phản hồi sau.</p></div></div>
-            {!questions.length && <div className="empty"><p>Chưa có tin nhắn nào.</p></div>}
-            <div className="admin-question-list">
-              {questions.map(question => (
-                <article className="admin-question" key={question.id}>
-                  <div className="admin-question__head"><strong>{question.doctor_name}</strong><span className={`badge ${question.status === 'ANSWERED' || question.answer ? 'badge--confirmed' : 'badge--pending'}`}>{question.status === 'ANSWERED' || question.answer ? 'Đã trả lời' : 'Chờ bệnh viện phản hồi'}</span></div>
-                  <p className="field__hint">{clinicDateKey(question.created_at)} · {timeLabel(question.created_at)}</p>
-                  <p>{question.question}</p>
-                  {question.answer ? <div className="question-reply"><strong>Phản hồi</strong><p>{question.answer}</p></div> : <div className="admin-question__reply"><textarea className="textarea" rows={3} placeholder="Nhập phản hồi cho người bệnh" value={reply[question.id] || ''} onChange={event => setReply(current => ({ ...current, [question.id]: event.target.value }))} /><button className="btn btn--primary btn--sm" disabled={String(reply[question.id] || '').trim().length < 2 || busy === `question:${question.id}`} onClick={() => answer(question)}>{busy === `question:${question.id}` ? 'Đang gửi…' : 'Trả lời'}</button></div>}
-                </article>
-              ))}
-            </div>
-          </section>
+      {tab !== 'patients' && (loading ? <SkeletonRows rows={4} label="Đang tải yêu cầu" /> : (
+        <div className="admin-inbox">
+          {!tickets.length && <div className="empty"><p>{tab === 'pending' ? 'Chưa có yêu cầu đang chờ xử lý.' : 'Chưa có yêu cầu đã xử lý.'}</p></div>}
+          {tickets.map(item => (
+            <button type="button" key={`${item.kind}-${item.id}`}
+              className={selected?.ticket?.kind === item.kind && selected?.ticket?.id === item.id ? 'admin-ticket admin-ticket--selected' : 'admin-ticket'}
+              onClick={() => toggleCustomer({ patientId: item.patient_id, ticket: item })}>
+              <span className="admin-ticket__avatar" aria-hidden="true">{(item.patient_name || 'B').slice(0, 1).toUpperCase()}</span>
+              <span className="admin-ticket__body">
+                <strong>{item.patient_name || 'Bệnh nhân'}</strong>
+                <span className="admin-ticket__meta">{item.kind === 'question' ? 'Hỏi tư vấn' : 'Yêu cầu khám'} · {when(item.created_at)}</span>
+                <span className="admin-ticket__preview">{item.body}</span>
+              </span>
+              <span className={`badge ${item.kind === 'question' ? (item.raw.answer ? 'badge--confirmed' : 'badge--pending') : (item.raw.status === 'ASSIGNED' ? 'badge--confirmed' : 'badge--pending')}`}>
+                {item.kind === 'question'
+                  ? (item.raw.answer ? 'Đã trả lời' : 'Chưa trả lời')
+                  : (item.raw.status === 'ASSIGNED' ? 'Đã phân công' : 'Chờ phân công')}
+              </span>
+            </button>
+          ))}
         </div>
+      ))}
+
+      {tab === 'patients' && (
+        <div className="admin-inbox">
+          {patientsSearched && !patients.length && <div className="empty"><p>Không tìm thấy bệnh nhân phù hợp.</p></div>}
+          {patients.map(item => (
+            <button type="button" key={item.id} className="admin-ticket" onClick={() => toggleCustomer({ patientId: item.id })}>
+              <span className="admin-ticket__avatar" aria-hidden="true">{(item.full_name || 'B').slice(0, 1).toUpperCase()}</span>
+              <span className="admin-ticket__body"><strong>{item.full_name}</strong><span className="admin-ticket__meta">{item.email}</span></span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {selected && (
+        <section className="admin-detail" aria-live="polite">
+          <div className="admin-detail__head">
+            <h2>{selected.ticket ? (selected.ticket.kind === 'question' ? 'Tin nhắn hỏi tư vấn' : 'Yêu cầu khám') : 'Hồ sơ bệnh nhân'}</h2>
+            <button className="btn btn--quiet btn--sm" type="button" onClick={() => { setSelected(null); setDetail(null); }}>Đóng</button>
+          </div>
+          {detailLoading ? <SkeletonRows rows={3} label="Đang tải hồ sơ" /> : (
+            <>
+              <PatientFacts patient={patient} />
+              {ticket && (
+                <div className="admin-detail__message">
+                  <p className="field__hint">{when(ticket.created_at)}</p>
+                  <p>{ticket.body}</p>
+                  {ticket.kind === 'question' && (
+                    <>
+                      {(ticket.raw.replies || []).map(reply => (
+                        <div className="question-reply" key={reply.id}>
+                          <strong>{reply.author_role === 'ADMIN' ? 'Bệnh viện' : 'Bác sĩ'} · {when(reply.created_at)}</strong>
+                          <p>{reply.body}</p>
+                        </div>
+                      ))}
+                      {!(ticket.raw.replies || []).length && ticket.raw.answer && (
+                        <div className="question-reply"><strong>Phản hồi</strong><p>{ticket.raw.answer}</p></div>
+                      )}
+                      <div className="admin-question__reply">
+                        <textarea className="textarea" rows={3} placeholder="Nhập phản hồi cho người bệnh"
+                          value={answer} onChange={event => setAnswer(event.target.value)} />
+                        <button className="btn btn--primary btn--sm" type="button" disabled={answer.trim().length < 2 || busy === 'reply'} onClick={sendReply}>
+                          {busy === 'reply' ? 'Đang gửi…' : 'Gửi phản hồi'}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  {ticket.kind === 'request' && (
+                    <div className="admin-request__assign">
+                      <select className="select" value={assignment} onChange={event => setAssignment(event.target.value)}>
+                        <option value="">Chọn bác sĩ phân công</option>
+                        {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
+                      </select>
+                      <button className="btn btn--primary" type="button" disabled={!assignment || busy === 'assign'} onClick={assignDoctor}>
+                        {busy === 'assign' ? 'Đang lưu…' : 'Phân công'}
+                      </button>
+                    </div>
+                  )}
+
+                </div>
+              )}
+
+              <h3>Lịch hẹn</h3>
+              <div className="admin-request-list">
+                {!appointments.length && <div className="empty"><p>Bệnh nhân chưa có lịch hẹn.</p></div>}
+                {appointments.map(item => (
+                  <article className="admin-request" key={item.id}>
+                    <div className="admin-request__head">
+                      <div><h4>{appointmentWhen(item)}</h4><p className="field__hint">{item.doctor_name || 'Bác sĩ'} · {item.branch?.name || 'Chưa gắn chi nhánh'}</p></div>
+                      <span className={`badge badge--${item.status === 'CONFIRMED' ? 'confirmed' : 'pending'}`}>{statusLabel(item)}</span>
+                    </div>
+                    {item.status === 'CONFIRMED' && !item.checked_in_at && (
+                      <div className="feature-actions">
+                        <button className="btn btn--secondary btn--sm" type="button" onClick={() => {
+                          setReschedule({ appointmentId: item.id, doctor: item.doctor_id || '', date: '', slot: '', slots: [] });
+                        }}>Đổi lịch</button>
+                        <button className="btn btn--secondary btn--sm" type="button" disabled={busy === `cancel:${item.id}`} onClick={() => cancelAppointment(item)}>
+                          {busy === `cancel:${item.id}` ? 'Đang hủy…' : 'Hủy lịch'}
+                        </button>
+                      </div>
+                    )}
+                    {reschedule?.appointmentId === item.id && (
+                      <form className="feature-form" onSubmit={submitReschedule}>
+                        <label className="field"><span className="field__label">Bác sĩ</span>
+                          <select className="select" required value={reschedule.doctor} onChange={event => {
+                            const next = { ...reschedule, doctor: event.target.value, slot: '', slots: [] };
+                            setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
+                          }}>
+                            <option value="">Chọn bác sĩ</option>
+                            {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name}</option>)}
+                          </select>
+                        </label>
+                        <label className="field"><span className="field__label">Ngày khám</span>
+                          <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={reschedule.date} onChange={event => {
+                            const next = { ...reschedule, date: event.target.value, slot: '', slots: [] };
+                            setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
+                          }} />
+                        </label>
+                        <label className="field"><span className="field__label">Khung giờ</span>
+                          <select className="select" required value={reschedule.slot} onChange={event => setReschedule({ ...reschedule, slot: event.target.value })} disabled={!reschedule.slots.length}>
+                            <option value="">{reschedule.slots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
+                            {reschedule.slots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
+                          </select>
+                        </label>
+                        <div className="feature-actions">
+                          <button className="btn btn--primary btn--sm" type="submit" disabled={!reschedule.slot || busy === 'reschedule'}>{busy === 'reschedule' ? 'Đang lưu…' : 'Lưu lịch mới'}</button>
+                          <button className="btn btn--secondary btn--sm" type="button" onClick={() => setReschedule(null)}>Hủy</button>
+                        </div>
+                      </form>
+                    )}
+                  </article>
+                ))}
+              </div>
+
+              <h3>Đặt lịch mới</h3>
+              <form className="feature-form" onSubmit={bookForPatient}>
+                <label className="field"><span className="field__label">Bác sĩ</span>
+                  <select className="select" required value={book.doctor} onChange={event => {
+                    const next = { ...book, doctor: event.target.value, slot: '' };
+                    setBook(next); loadSlots(next.doctor, next.date, 'book');
+                  }}>
+                    <option value="">Chọn bác sĩ</option>
+                    {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
+                  </select>
+                </label>
+                <label className="field"><span className="field__label">Ngày khám</span>
+                  <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={book.date} onChange={event => {
+                    const next = { ...book, date: event.target.value, slot: '' };
+                    setBook(next); loadSlots(next.doctor, next.date, 'book');
+                  }} />
+                </label>
+                <label className="field"><span className="field__label">Khung giờ</span>
+                  <select className="select" required value={book.slot} onChange={event => setBook({ ...book, slot: event.target.value })} disabled={!bookSlots.length}>
+                    <option value="">{bookSlots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
+                    {bookSlots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
+                  </select>
+                </label>
+                <button className="btn btn--primary" type="submit" disabled={!book.slot || busy === 'book'}>{busy === 'book' ? 'Đang đặt…' : 'Đặt lịch hộ'}</button>
+              </form>
+              {ticket && (
+                <div className="admin-detail__actions">
+                  {ticket.resolved_at
+                    ? <button className="btn btn--secondary" type="button" disabled={busy === 'resolve'} onClick={() => setResolved(false)}>Mở lại yêu cầu</button>
+                    : <button className="btn btn--primary" type="button" disabled={busy === 'process'} onClick={processResolved}>{busy === 'process' ? 'Đang xử lý…' : 'Đã xử lý yêu cầu'}</button>}
+                </div>
+              )}
+            </>
+          )}
+        </section>
       )}
     </div>
   );

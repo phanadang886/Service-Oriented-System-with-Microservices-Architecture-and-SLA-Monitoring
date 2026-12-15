@@ -95,14 +95,14 @@ Mỗi service một database riêng, không service nào truy cập database c�
 | Booking lấy thông tin người đặt | HTTP tới Auth `/api/auth/me`, dùng token của người đặt |
 | Booking → Notification | Đẩy event vào Redis |
 
-Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog không quyết định slot đã được đặt hay chưa: index `uniq_active_slot` trong `booking_db` bảo vệ điều đó. Booking lưu thông tin tại thời điểm đặt để xem lịch và phát event hủy. Lời gọi đồng bộ tăng độ trễ và tạo phụ thuộc lúc đặt mới; nếu Auth hoặc Catalog lỗi, Booking có thể trả `503`.
+Booking kiểm tra slot thuộc đúng bác sĩ và chưa qua giờ. Catalog không quyết định slot đã đủ chỗ hay chưa: khoá giao dịch theo slot và phép đếm trong `booking_db` bảo vệ điều đó. Booking lưu thông tin tại thời điểm đặt để xem lịch và phát event hủy. Lời gọi đồng bộ tăng độ trễ và tạo phụ thuộc lúc đặt mới; nếu Auth hoặc Catalog lỗi, Booking có thể trả `503`.
 
 ### Mở rộng phòng khám theo từng chặng
 
 - Catalog sở hữu chi nhánh và khung giờ công bố trong `catalog_db`.
 - Auth sở hữu hồ sơ cá nhân và phân công chi nhánh cho lễ tân trong `auth_db`. Các API nghiệp vụ kiểm tra claim `profile_complete` đã ký. Token không mang ngày sinh, điện thoại hoặc địa chỉ.
 - PostgreSQL trong Catalog chặn khung giờ chồng lấn của cùng bác sĩ, kể cả giữa hai chi nhánh. Đây là ràng buộc riêng với chỉ mục chống đặt trùng trong Booking.
-- Booking nhận chi nhánh từ Catalog khi đặt lịch. Booking sở hữu lịch hẹn và dữ liệu tiếp đón trong `booking_db`; mỗi thao tác tiếp đón xác minh phạm vi nhân viên qua Auth. Booking vẫn bảo đảm một lịch đã xác nhận trên mỗi suất.
+- Booking nhận chi nhánh từ Catalog khi đặt lịch. Booking sở hữu lịch hẹn và dữ liệu tiếp đón trong `booking_db`; mỗi thao tác tiếp đón xác minh phạm vi nhân viên qua Auth. Booking vẫn giới hạn tối đa 3 lịch đã xác nhận trên mỗi khung giờ.
 - Notification tiếp tục xử lý sự kiện qua Redis. Các service trao đổi bằng API hoặc sự kiện; không truy vấn chéo DB.
 - Thiết kế đích bổ sung Billing, Clinical và Laboratory với DB riêng. Scheduling chưa tách; xem [kế hoạch mở rộng](superpowers/plans/2026-12-14-clinic-workflow.md).
 
@@ -193,33 +193,38 @@ Hai người cùng đặt khung giờ 9:00. Phải chỉ một trong hai thành 
 
 ### 6.2 Cách làm
 
+Booking khoá giao dịch theo `slot_id`, đếm số lịch `CONFIRMED` trong cùng giao dịch, rồi chỉ thêm khi còn chỗ:
+
 ```sql
-CREATE UNIQUE INDEX uniq_active_slot ON appointments(slot_id)
-WHERE status = 'CONFIRMED';
+SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0));
+SELECT count(*) FROM appointments
+WHERE slot_id = :slot_id AND status = 'CONFIRMED';
 ```
+
+Sức chứa là **3 lịch khám theo yêu cầu** cho mỗi khung giờ. Revision `0007` bỏ unique index `uniq_active_slot`, vốn chỉ cho phép một lịch.
 
 ### 6.3 Vì sao đặt ở database, không ở code
 
-| Kiểm tra ở code | Ràng buộc ở database |
+| Kiểm tra ngoài giao dịch | Khoá + đếm trong giao dịch |
 |---|---|
-| "Slot còn trống không? → thêm" | "Thêm, để database quyết định" |
-| 2 request cùng đọc "còn trống" rồi cùng thêm | Một cái bị từ chối, không cần logic nào |
-| Ai viết code mới cũng phải nhớ kiểm tra | Ai viết gì cũng không bỏ qua được |
-| Kiểm tra và thêm không cùng lúc được thì sai | Luôn đúng |
-
-Cách làm ở code chỉ đúng khi kiểm tra và ghi nằm trong cùng một transaction khoá dòng. Nhưng khi đó bị chậm, và phải nhớ khoá đúng thứ tự.
+| Hai request cùng đọc "còn chỗ" rồi cùng thêm | Request sau chờ khoá, thấy đủ 3 thì bị từ chối |
+| Ai viết code mới cũng phải nhớ kiểm tra | Cùng một câu SQL, không phụ thuộc thứ tự code |
+| Đổi sức chứa phải sửa nhiều nơi | Đổi một hằng số |
 
 ### 6.4 Xử lý trong API
 
 ```python
-try:
-    appointment = create_appointment(...)
-except IntegrityError:
-    raise HTTPException(409, detail="Khung giờ này đã có người đặt",
-                        headers={"X-Error-Code": "SLOT_TAKEN"})
+async with db.begin():
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0))"),
+        {"slot_id": str(slot_id)},
+    )
+    confirmed = await db.scalar(select(func.count()).where(...))
+    if confirmed >= REQUESTED_SLOT_CAPACITY:
+        raise AppException(409, "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu", "SLOT_FULL")
 ```
 
-Không cần bắt lỗi `UniqueViolation` cụ thể — bắt rộng hơn cũng được, nhưng bắt cụ thể thì dễ đọc hơn.
+Replica còn chạy migration cũ có thể trả lỗi vi phạm `uniq_active_slot`; API ánh xạ lỗi đó sang `409 SLOT_FULL`.
 
 ---
 
