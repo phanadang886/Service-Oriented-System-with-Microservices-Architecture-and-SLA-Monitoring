@@ -215,6 +215,23 @@ def seed_window_start(conn: psycopg.Connection, doctor_ids: list[str]) -> date |
     return earliest[0].astimezone(VN_TZ).date() if earliest else None
 
 
+def seed_general_practice(conn: psycopg.Connection) -> int:
+    """Chi mot nhom bac si Khoa Kham benh nhan lich kham dinh ky."""
+    with conn.cursor() as cur:
+        cur.execute("UPDATE doctors SET is_general_practice = FALSE WHERE is_general_practice")
+        cur.execute(
+            """
+            UPDATE doctors SET is_general_practice = TRUE
+            WHERE id IN (
+                SELECT d.id FROM doctors d
+                JOIN departments dep ON dep.id = d.department_id
+                WHERE dep.name = 'Khoa Khám bệnh' AND d.is_active
+                ORDER BY d.full_name, d.id LIMIT 6
+            )
+            """
+        )
+        return cur.rowcount
+
 def seed_slots(
     conn: psycopg.Connection,
     doctor_ids: list[str],
@@ -437,6 +454,9 @@ def seed_all(
     print("Nap bac si...")
     doctor_ids = seed_doctors(conns["catalog"], departments)
     print(f"  {len(doctor_ids)} bac si")
+
+    print("Danh dau bac si kham dinh ky...")
+    print(f"  {seed_general_practice(conns['catalog'])} bac si")
 
     print("Nap khung gio...")
     if times is None:

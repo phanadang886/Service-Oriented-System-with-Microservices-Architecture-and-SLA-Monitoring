@@ -49,7 +49,7 @@ def seed_cli(monkeypatch):
         "hashed_password TEXT, full_name TEXT, role TEXT, created_at TEXT, updated_at TEXT);",
         "catalog": "CREATE TABLE departments (id TEXT PRIMARY KEY, name TEXT UNIQUE, description TEXT);"
         "CREATE TABLE doctors (id TEXT PRIMARY KEY, user_id TEXT, department_id TEXT, "
-        "full_name TEXT, title TEXT, price INTEGER, is_active BOOLEAN);"
+        "full_name TEXT, title TEXT, price INTEGER, is_active BOOLEAN, is_general_practice BOOLEAN DEFAULT FALSE);"
         "CREATE TABLE time_slots (id TEXT PRIMARY KEY, doctor_id TEXT, start_time TIMESTAMPTZ, "
         "end_time TIMESTAMPTZ, is_available BOOLEAN NOT NULL DEFAULT TRUE, created_at TEXT);",
         "booking": "CREATE TABLE appointments (id TEXT PRIMARY KEY, patient_id TEXT, "

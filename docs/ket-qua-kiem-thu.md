@@ -290,3 +290,11 @@ Chạy trên Compose project `slo-panh-fresh`, với volume riêng và gateway `
 - Nút **Đã xử lý yêu cầu** nằm cuối trang chi tiết. Khi bấm: gửi phản hồi đang nhập, đặt lịch hộ nếu đã chọn đủ bác sĩ/ngày/giờ, rồi đóng yêu cầu. Thử trên trình duyệt: gửi phản hồi rồi bấm nút chuyển yêu cầu sang **Đã xử lý**; **Mở lại yêu cầu** đưa về **Chưa xử lý**.
 - Ba tab **Chưa xử lý**, **Đã xử lý**, **Tra cứu bệnh nhân** nằm trên thanh điều hướng; bỏ nút **Quản trị** và nút **Đăng xuất** lặp trong trang. Bấm lại đúng thẻ đang mở thì trang chi tiết đóng.
 - `pytest -q`: 65 ca đạt, 8 ca bỏ qua. Build frontend và Docker Compose thành công sau khi khởi động lại Docker Desktop.
+## 15/12/2026 — Khám sức khỏe định kỳ tự xếp bác sĩ
+
+- Đánh dấu 6 bác sĩ thuộc **Khoa Khám bệnh** là bác sĩ đa khoa nhận khám định kỳ; không đánh dấu cả khoa.
+- Bệnh nhân chọn chi nhánh, ngày trong 14 ngày và khung giờ. Giao diện hiển thị số bác sĩ còn rảnh, ví dụ **“08:00 · còn 5 bác sĩ”**; không cần chọn khoa, bác sĩ hay triệu chứng.
+- API tự chọn bác sĩ rảnh, kiểm tra lại trong giao dịch và ưu tiên bác sĩ ít lịch xác nhận nhất trong 2 tuần; ngẫu nhiên khi bằng điểm.
+- Đặt thử trả `appointment_type: "PERIODIC"` và gán bác sĩ **Lê Thụy Minh An**. Đặt lịch theo yêu cầu vào đúng khung đó trả `409 SLOT_UNAVAILABLE`.
+- Bỏ tạo yêu cầu khám tổng quát mới. Yêu cầu cũ vẫn nằm trong hộp quản trị để xử lý.
+- `pytest -q`: 65 ca đạt, 8 ca bỏ qua. Migration Booking `0009` và Catalog `c3d4e5f6a7b8` đã áp dụng; build Docker và frontend thành công.

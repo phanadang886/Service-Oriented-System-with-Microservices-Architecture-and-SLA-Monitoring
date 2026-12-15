@@ -16,6 +16,7 @@ appointments = Table(
     Column("cancel_reason", Text),
     Column("branch_id", Uuid),
     Column("scheduled_at", DateTime(timezone=True)),
+    Column("appointment_type", String(16), server_default="REQUESTED", nullable=False),
     Column("checked_in_at", DateTime(timezone=True)),
     Column("checked_in_by", Uuid),
 )

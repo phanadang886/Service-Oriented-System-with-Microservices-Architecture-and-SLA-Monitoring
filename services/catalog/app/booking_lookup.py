@@ -1,15 +1,15 @@
 """Internal Catalog lookups for Booking. Nginx does not expose this router."""
 
-from datetime import timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import AwareDatetime, BaseModel
 from sqlalchemy import and_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.catalog.app.database import get_db
-from services.catalog.app.models import Department, Doctor, TimeSlot
+from services.catalog.app.models import Branch, Department, Doctor, TimeSlot
 from services.common.errors import AppException
 
 router = APIRouter(include_in_schema=False)
@@ -58,6 +58,54 @@ async def booking_schedule_slots(
         ScheduleSlot(slot_id=slot_id, start_time=start_time)
         for slot_id, start_time in rows[:100] if slot_id is not None
     ], has_more=len(rows) > 100)
+
+
+class PeriodicSlot(BaseModel):
+    slot_id: UUID
+    doctor_id: UUID
+    start_time: AwareDatetime
+    end_time: AwareDatetime
+    doctor_name: str
+    department_name: str
+    price: int
+    branch_id: UUID
+    branch_name: str
+
+
+class PeriodicSlots(BaseModel):
+    slots: list[PeriodicSlot]
+
+
+@router.get("/internal/booking/periodic/slots", response_model=PeriodicSlots)
+async def periodic_slots(
+    clinic_date: date = Query(alias="date"),
+    branch_id: UUID | None = None,
+    db: AsyncSession = Depends(get_db),
+):
+    start = datetime.combine(clinic_date, time.min, timezone(timedelta(hours=7)))
+    end = start + timedelta(days=1)
+    filters = [
+        Doctor.is_general_practice.is_(True), Doctor.is_active.is_(True),
+        TimeSlot.is_available.is_(True), TimeSlot.start_time >= start, TimeSlot.start_time < end,
+    ]
+    if branch_id is not None:
+        filters.append(TimeSlot.branch_id == str(branch_id))
+    rows = (await db.execute(
+        select(TimeSlot, Doctor.full_name, Doctor.price, Department.name, TimeSlot.branch_id, Branch.name)
+        .join(Doctor, Doctor.id == TimeSlot.doctor_id)
+        .join(Department, Department.id == Doctor.department_id)
+        .join(Branch, Branch.id == TimeSlot.branch_id)
+        .where(*filters)
+        .order_by(TimeSlot.start_time, Doctor.full_name)
+    )).all()
+    return PeriodicSlots(slots=[
+        PeriodicSlot(
+            slot_id=slot.id, doctor_id=slot.doctor_id, start_time=slot.start_time,
+            end_time=slot.end_time, doctor_name=doctor_name, department_name=department_name,
+            price=price, branch_id=slot.branch_id, branch_name=branch_name,
+        )
+        for slot, doctor_name, price, department_name, _, branch_name in rows
+    ])
 
 
 @router.get("/internal/booking/doctors/{doctor_id}/slots/{slot_id}")

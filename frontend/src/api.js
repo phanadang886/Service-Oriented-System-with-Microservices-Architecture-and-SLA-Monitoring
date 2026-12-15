@@ -327,3 +327,15 @@ export function adminRescheduleAppointment(appointment_id, doctor_id, slot_id) {
     method: 'PATCH', body: JSON.stringify({ doctor_id, slot_id }),
   });
 }
+export function fetchPeriodicSlots(day, branchId, signal) {
+  const params = new URLSearchParams({ date: day });
+  if (branchId) params.set('branch_id', branchId);
+  return apiRequest(`/booking/periodic/slots?${params}`, { signal, cache: 'no-store' });
+}
+
+export function bookPeriodicAppointment(start_time, branch_id) {
+  return apiRequest('/booking/periodic/appointments', {
+    method: 'POST',
+    body: JSON.stringify({ start_time, branch_id: branch_id || null }),
+  });
+}

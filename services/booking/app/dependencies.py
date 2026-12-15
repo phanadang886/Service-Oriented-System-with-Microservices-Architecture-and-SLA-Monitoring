@@ -1,5 +1,5 @@
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx
@@ -48,6 +48,22 @@ async def upstream(
         raise AppException(503, "Dịch vụ liên quan tạm thời không sẵn sàng", "DEPENDENCY_UNAVAILABLE") from exc
 
 
+class PeriodicSlot(BaseModel):
+    slot_id: UUID
+    doctor_id: UUID
+    start_time: AwareDatetime
+    end_time: AwareDatetime
+    doctor_name: str
+    department_name: str
+    price: int
+    branch_id: UUID
+    branch_name: str
+
+
+class PeriodicSlotList(BaseModel):
+    slots: list[PeriodicSlot]
+
+
 class ScheduleSlot(BaseModel):
     slot_id: UUID
     start_time: AwareDatetime
@@ -56,6 +72,17 @@ class ScheduleSlot(BaseModel):
 class ScheduleSlots(BaseModel):
     slots: list[ScheduleSlot] = Field(max_length=100)
     has_more: bool
+
+
+async def periodic_catalog_slots(request: Request, day: date, branch_id: UUID | None) -> PeriodicSlotList:
+    base = os.getenv("CATALOG_INTERNAL_URL", "http://catalog-service:8002").rstrip("/")
+    params = {"date": day.isoformat()}
+    if branch_id is not None:
+        params["branch_id"] = str(branch_id)
+    return await upstream(
+        request, base, "/internal/booking/periodic/slots", PeriodicSlotList,
+        params=params, not_found=("Không có khung giờ khám định kỳ", "PERIODIC_SLOT_UNAVAILABLE"),
+    )
 
 
 async def doctor_schedule_slots(

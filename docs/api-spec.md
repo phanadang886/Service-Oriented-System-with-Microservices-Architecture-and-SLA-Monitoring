@@ -299,6 +299,12 @@ Chỉ `ADMIN` của bệnh viện. `GET` trả toàn bộ yêu cầu `NORMAL`, l
 
 Cổng 8003. Phụ trách: **người Panh**. Nghiệp vụ chính, có xử lý tranh chấp.
 
+### GET `/api/booking/periodic/slots`, POST `/api/booking/periodic/appointments`
+
+Dành cho `PATIENT` đã hoàn tất hồ sơ. `GET` nhận `date` (trong 14 ngày) và `branch_id` tùy chọn; trả các `start_time` còn ít nhất một bác sĩ đa khoa rảnh, kèm `available`. Bác sĩ đủ điều kiện do Catalog đánh dấu `is_general_practice`.
+
+`POST` nhận `{ "start_time": "...", "branch_id": "uuid hoặc null" }`. Booking chọn ngẫu nhiên trong nhóm bác sĩ rảnh ở giờ đó, ưu tiên người ít lịch xác nhận nhất trong 14 ngày tới; kiểm tra lại từng khung trong giao dịch. Không còn bác sĩ rảnh trả `409 PERIODIC_SLOT_UNAVAILABLE`. Lịch tạo có `appointment_type: "PERIODIC"`. Mỗi khung của một bác sĩ chỉ nhận một lịch định kỳ; lịch theo yêu cầu không được đặt vào khung đã có lịch định kỳ.
+
 ### POST `/api/booking/appointments`
 
 ```json
@@ -311,7 +317,7 @@ Cổng 8003. Phụ trách: **người Panh**. Nghiệp vụ chính, có xử lý
 
 `PATIENT` và `DOCTOR` đặt cho chính mình. `ADMIN` đặt hộ bằng cách thêm `patient_id`; bỏ trống trường này trả `422 PATIENT_REQUIRED`, còn người không phải quản trị gửi `patient_id` trả `403 FORBIDDEN`.
 
-Chỉ nhận khung giờ trong **14 ngày** tính từ hôm nay theo giờ Việt Nam; xa hơn trả `409 SLOT_OUT_OF_RANGE`. Áp dụng cho cả đặt lịch, đặt hộ và đổi lịch.
+Chỉ nhận khung giờ trong **14 ngày** tính từ hôm nay theo giờ Việt Nam; xa hơn trả `409 SLOT_OUT_OF_RANGE`. Áp dụng cho cả đặt lịch, đặt hộ, khám định kỳ và đổi lịch.
 
 Response `201`:
 ```json
