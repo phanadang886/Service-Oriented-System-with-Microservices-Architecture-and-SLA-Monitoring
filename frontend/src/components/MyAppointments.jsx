@@ -182,6 +182,7 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
                   <div>
                     <p className="appt__code">Mã {appointmentCode(item.id)}</p>
                     {item.branch && <p className="appt__note">{item.branch.name}</p>}
+                    {item.appointment_type === 'PERIODIC' && <p className="appt__note">Khám sức khỏe định kỳ</p>}
                     <p className="appt__badge">
                       <span className={`badge badge--${item.status.toLowerCase()}`}>
                         {item.checked_in_at ? 'Đã tiếp đón' : (STATUS_LABEL[item.status] || item.status)}

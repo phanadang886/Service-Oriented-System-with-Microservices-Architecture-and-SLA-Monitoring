@@ -35,6 +35,7 @@ class Doctor(Base):
     title = Column(String(100), default="Bác sĩ Chuyên khoa")
     price = Column(Integer, default=250000, nullable=False)
     is_active = Column(Boolean, default=True, nullable=False)
+    is_general_practice = Column(Boolean, default=False, server_default="false", nullable=False, index=True)
 
     department = relationship("Department", back_populates="doctors", lazy="joined")
     slots = relationship("TimeSlot", back_populates="doctor", cascade="all, delete-orphan")

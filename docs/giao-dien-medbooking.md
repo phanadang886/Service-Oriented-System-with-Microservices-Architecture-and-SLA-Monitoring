@@ -27,8 +27,9 @@ Mục tiêu là giúp người dùng so sánh bác sĩ, đọc phí khám và bi
 - **Cá nhân:** bệnh nhân và bác sĩ được đưa đến đây sau khi đăng nhập nếu chưa hoàn tất hồ sơ. Họ tên và email được điền sẵn; email chỉ đọc. Điền ngày sinh, điện thoại, giới tính, tỉnh/thành, phường/xã và địa chỉ để mở khóa tính năng. Tỉnh/thành và phường/xã nhập bằng văn bản. Form hai cột trên desktop, một cột trên điện thoại. Lễ tân và quản trị chỉ sửa tên hiển thị.
 
 ### Đặt lịch theo loại hình
-- Chọn **Khám tổng quát / định kỳ** hoặc **Khám theo yêu cầu** trước khi nhập ngày.
-- Khám tổng quát chỉ cần ngày mong muốn; yêu cầu chuyển bệnh viện phân công bác sĩ, chưa có giờ cố định.
+- Chọn **Khám sức khỏe định kỳ** hoặc **Khám theo yêu cầu** trước khi nhập ngày.
+- Khám định kỳ chỉ cần chi nhánh, ngày và khung giờ. Hệ thống tự chọn một bác sĩ đa khoa đang rảnh, ưu tiên người ít lịch nhất trong 2 tuần tới. Không cần chọn khoa hay bác sĩ, không tạo yêu cầu chờ admin.
+- Khám theo yêu cầu hiện chuyên khoa và bác sĩ tùy chọn như trước.
 - Chỉ chọn ngày trong **14 ngày** tính từ hôm nay. Dữ liệu mẫu có khung giờ cho 10 ngày làm việc.
 - Khám theo yêu cầu hiện thêm **Chuyên khoa** và **Bác sĩ** (tùy chọn); nếu chưa chọn bác sĩ, danh sách bác sĩ mở theo khoa và giữ ngày đã nhập.
 

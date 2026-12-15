@@ -11,7 +11,7 @@ import ReviewPage from './components/ReviewPage';
 import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
-import { createPatientRequest, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
+import { bookPeriodicAppointment, createPatientRequest, fetchBranches, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, fetchPeriodicSlots, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
 import { Notice, appointmentCode, clinicDateKey } from './components/shared';
 import './styles.css';
 
@@ -109,8 +109,25 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
   const [doctors, setDoctors] = useState(initialDoctor ? [initialDoctor] : []);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [branches, setBranches] = useState([]);
+  const [periodicBranch, setPeriodicBranch] = useState('');
+  const [periodicSlots, setPeriodicSlots] = useState([]);
+  const [periodicStart, setPeriodicStart] = useState('');
+  const [periodicLoading, setPeriodicLoading] = useState(false);
 
   useEffect(() => { fetchDepartments(1, 100).then(data => setDepartments(data.items || [])).catch(() => {}); }, []);
+  useEffect(() => { fetchBranches(1).then(data => setBranches(data.items || [])).catch(() => {}); }, []);
+  useEffect(() => {
+    if (mode !== 'normal' || !appointmentDate) { setPeriodicSlots([]); setPeriodicStart(''); return undefined; }
+    const controller = new AbortController();
+    setPeriodicLoading(true);
+    setPeriodicStart('');
+    fetchPeriodicSlots(appointmentDate, periodicBranch, controller.signal)
+      .then(data => { if (!controller.signal.aborted) setPeriodicSlots(data.items || []); })
+      .catch(() => { if (!controller.signal.aborted) { setPeriodicSlots([]); setError('Không tải được khung giờ khám định kỳ.'); } })
+      .finally(() => { if (!controller.signal.aborted) setPeriodicLoading(false); });
+    return () => controller.abort();
+  }, [mode, appointmentDate, periodicBranch]);
   useEffect(() => {
     if (!departmentId) { setDoctors(initialDoctor ? [initialDoctor] : []); setDoctorId(initialDoctor?.id || ''); return; }
     fetchDoctors({ department_id: departmentId, page: 1, limit: 100 }).then(data => {
@@ -127,10 +144,11 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
     // snapshot here instead of keeping the previous department filter.
     fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => setDoctors([]));
   }
-  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && (mode === 'normal' || departmentId));
+  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && (mode === 'normal' ? periodicStart : departmentId));
+  const clockText = value => new Date(value).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
   async function next() {
     if (submitting) return;
-    if (!canContinue) { setError(mode === 'requested' ? 'Vui lòng chọn ngày và chuyên khoa.' : 'Vui lòng chọn loại hình khám và ngày.'); return; }
+    if (!canContinue) { setError(mode === 'requested' ? 'Vui lòng chọn ngày và chuyên khoa.' : 'Vui lòng chọn ngày và khung giờ khám định kỳ.'); return; }
     setError('');
     if (step === 1) {
       setStep(2);
@@ -144,6 +162,8 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
         departmentId,
         appointmentDate,
         doctor: selectedDoctor,
+        periodicStart,
+        branchId: periodicBranch,
         patientProfileId,
         patientName: selectedPatientProfile?.administrative?.fullName || user?.full_name || 'Người bệnh',
       });
@@ -195,14 +215,28 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
             </select>
           </label>
           <label className="field">
-            <span className="field__label">{mode === 'requested' ? 'Ngày khám' : 'Ngày mong muốn'}</span>
+            <span className="field__label">Ngày khám</span>
             <span className="date-input-wrap"><input className="input" type="text" inputMode="numeric" maxLength="10" placeholder="dd/mm/yyyy" value={appointmentDateInput} onChange={event => handleDateInput(event.target.value)} /><button type="button" className="date-picker-button" aria-label="Mở lịch chọn ngày" onClick={openDatePicker}>▦</button><input ref={datePickerRef} className="date-picker-native" type="date" value={appointmentDate} min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} aria-label="Mở lịch chọn ngày" onChange={event => { setAppointmentDate(event.target.value); setAppointmentDateInput(event.target.value ? event.target.value.split('-').reverse().join('/') : ''); }} /></span>
           </label>
           {mode === 'requested' && <>
             <div className="field doctor-picker-field"><span className="field__label">Bác sĩ <small>(Tùy chọn)</small></span><button type="button" className="select doctor-picker-trigger" aria-expanded={doctorOpen} onClick={openDoctorPicker}>{selectedDoctor ? `${selectedDoctor.title} ${selectedDoctor.full_name}` : 'Chọn bác sĩ (nếu có)'}<span>⌄</span></button>{doctorOpen && <div className="doctor-picker-menu"><input className="input" autoFocus placeholder="Nhập tên bác sĩ để tìm" value={doctorQuery} onChange={event => setDoctorQuery(event.target.value)} /> <div className="doctor-picker-results">{visibleDoctors.length ? visibleDoctors.map(doctor => <button type="button" key={doctor.id} onClick={() => { setDoctorId(doctor.id); setDepartmentId(doctor.department?.id || ''); setMode('requested'); setDoctorOpen(false); setDoctorQuery(''); }}><strong>{doctor.title} {doctor.full_name}</strong><small>{doctor.department?.name || 'Đa khoa'}</small></button>) : <p>Không tìm thấy bác sĩ phù hợp.</p>}</div></div>}</div>
             <label className="field"><span className="field__label">Chuyên khoa {doctorId && <small>(Tự động theo bác sĩ)</small>}</span><select className="select" disabled={Boolean(doctorId)} value={departmentId} onChange={event => setDepartmentId(event.target.value)}><option value="">Chọn chuyên khoa</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
           </>}
-          {mode === 'normal' && <p className="field__hint">Bệnh viện tiếp nhận yêu cầu, phân công bác sĩ phù hợp và liên hệ xác nhận lịch. Chưa có giờ khám cố định.</p>}
+          {mode === 'normal' && <>
+            <label className="field"><span className="field__label">Chi nhánh</span>
+              <select className="select" value={periodicBranch} onChange={event => setPeriodicBranch(event.target.value)}>
+                <option value="">Tất cả chi nhánh</option>
+                {branches.map(branch => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+              </select>
+            </label>
+            <label className="field"><span className="field__label">Khung giờ <span className="req">*</span></span>
+              <select className="select" value={periodicStart} disabled={periodicLoading || !periodicSlots.length} onChange={event => setPeriodicStart(event.target.value)}>
+                <option value="">{periodicLoading ? 'Đang tải khung giờ…' : periodicSlots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
+                {periodicSlots.map(item => <option key={item.start_time} value={item.start_time}>{clockText(item.start_time)} · còn {item.available} bác sĩ</option>)}
+              </select>
+            </label>
+            <p className="field__hint">Hệ thống tự xếp bác sĩ đa khoa ít lịch nhất trong 2 tuần tới. Không cần chọn bác sĩ hay chuyên khoa.</p>
+          </>}
           <div className="booking-summary"><span>Triệu chứng: {symptoms ? `${symptoms.slice(0, 90)}${symptoms.length > 90 ? '…' : ''}` : 'Chưa cung cấp'}</span></div>
         </section>
       </>}
@@ -475,17 +509,10 @@ export default function App() {
 
   async function completeBookingFlow(data) {
     if (data.mode === 'normal') {
-      const request = await createPatientRequest({
-        patient_name: data.patientName,
-        patient_profile_id: data.patientProfileId,
-        symptoms: data.symptoms || 'Chưa cung cấp triệu chứng',
-        consultation_type: 'NORMAL',
-        department_id: data.mode === 'requested' ? data.departmentId || null : null,
-        preferred_date: data.appointmentDate,
-      });
-      setBookingSuccess(request);
+      await bookPeriodicAppointment(data.periodicStart, data.branchId);
       setBookingFlow(false);
-      setActiveTab('home');
+      setBookingSuccess(null);
+      navigate('my-appointments');
       return;
     }
     setBookingFlow(false);

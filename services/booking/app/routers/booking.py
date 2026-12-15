@@ -2,19 +2,22 @@
 
 Gateway forwards the path unchanged, so every route lives under /api/booking.
 """
+import random
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field
 from sqlalchemy import func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.booking.app.database import get_db
-from services.booking.app.dependencies import booking_snapshot, doctor_schedule_slots, patient_account
+from services.booking.app.dependencies import (
+    booking_snapshot, doctor_schedule_slots, patient_account, periodic_catalog_slots,
+)
 from services.booking.app.events import enqueue
 from services.booking.app.models import appointments
 from services.common.auth import require_role
@@ -26,6 +29,7 @@ DB = Annotated[AsyncSession, Depends(get_db)]
 User = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN"], complete_profile=True))]
 Doctor = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
 Admin = Annotated[CurrentUser, Depends(require_role(["ADMIN"]))]
+Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
 CLINIC_TZ = timezone(timedelta(hours=7))
 REQUESTED_SLOT_CAPACITY = 3
 
@@ -79,6 +83,7 @@ def public_appointment(row) -> dict:
         "department_name": snapshot.get("department_name"),
         "slot": {"id": row["slot_id"], "start_time": snapshot.get("start_time"), "end_time": snapshot.get("end_time")},
         "status": row["status"], "note": row["note"], "created_at": row["created_at"],
+        "appointment_type": row["appointment_type"],
         "cancel_reason": row["cancel_reason"],
         "branch": {"id": row["branch_id"], "name": snapshot.get("branch_name")} if row["branch_id"] else None,
         "checked_in_at": row["checked_in_at"],
@@ -217,6 +222,13 @@ async def create_appointment(body: AppointmentCreate, request: Request, user: Us
                 appointments.c.slot_id == body.slot_id,
                 appointments.c.status == "CONFIRMED",
             ))
+            periodic_count = await db.scalar(select(func.count()).select_from(appointments).where(
+                appointments.c.slot_id == body.slot_id,
+                appointments.c.status == "CONFIRMED",
+                appointments.c.appointment_type == "PERIODIC",
+            ))
+            if periodic_count:
+                raise AppException(409, "Khung giờ đã dành cho khám định kỳ", "SLOT_UNAVAILABLE")
             if confirmed_count >= REQUESTED_SLOT_CAPACITY:
                 raise AppException(
                     409,
@@ -355,6 +367,92 @@ async def admin_cancel_appointment(
             raise AppException(409, "Lịch hẹn đã hủy", "ALREADY_CANCELLED")
         await enqueue(db, row, "appointment.cancelled", request.state.request_id)
     return public_appointment(row)
+class PeriodicCreate(BaseModel):
+    start_time: AwareDatetime
+    branch_id: UUID | None = None
+
+
+@router.get("/periodic/slots")
+async def periodic_availability(
+    request: Request,
+    user: Patient,
+    db: DB,
+    clinic_date: date = Query(alias="date"),
+    branch_id: UUID | None = None,
+):
+    clinic_tz = timezone(timedelta(hours=7))
+    today = datetime.now(clinic_tz).date()
+    if not today <= clinic_date <= today + timedelta(days=14):
+        raise AppException(422, "Chỉ xem khung giờ trong 14 ngày tới", "DATE_OUT_OF_RANGE")
+    catalog = await periodic_catalog_slots(request, clinic_date, branch_id)
+    slot_ids = [slot.slot_id for slot in catalog.slots]
+    confirmed = set()
+    if slot_ids:
+        confirmed = set(await db.scalars(select(appointments.c.slot_id).where(
+            appointments.c.slot_id.in_(slot_ids),
+            appointments.c.status == "CONFIRMED",
+        )))
+    grouped: dict[datetime, int] = defaultdict(int)
+    for slot in catalog.slots:
+        if slot.slot_id not in confirmed:
+            grouped[slot.start_time] += 1
+    return {"items": [
+        {"start_time": start_time, "available": count}
+        for start_time, count in sorted(grouped.items())
+    ]}
+
+
+@router.post("/periodic/appointments", status_code=201)
+async def create_periodic_appointment(
+    body: PeriodicCreate, request: Request, user: Patient, db: DB,
+):
+    clinic_tz = timezone(timedelta(hours=7))
+    day = body.start_time.astimezone(clinic_tz).date()
+    catalog = await periodic_catalog_slots(request, day, body.branch_id)
+    candidates = [slot for slot in catalog.slots if slot.start_time == body.start_time]
+    if not candidates:
+        raise AppException(409, "Khung giờ định kỳ không còn trống", "PERIODIC_SLOT_UNAVAILABLE")
+    random.shuffle(candidates)
+    now = datetime.now(timezone.utc)
+    loads = dict((await db.execute(
+        select(appointments.c.doctor_id, func.count()).where(
+            appointments.c.doctor_id.in_([slot.doctor_id for slot in candidates]),
+            appointments.c.status == "CONFIRMED",
+            appointments.c.scheduled_at >= now,
+            appointments.c.scheduled_at < now + timedelta(days=14),
+        ).group_by(appointments.c.doctor_id)
+    )).all())
+    # Random order breaks ties; the stable sort prefers the least busy doctor.
+    candidates.sort(key=lambda slot: loads.get(slot.doctor_id, 0))
+    await db.rollback()
+    patient_id = owner_id(user)
+    for candidate in candidates:
+        snapshot = await booking_snapshot(request, candidate.doctor_id, candidate.slot_id)
+        try:
+            async with db.begin():
+                await db.execute(text(
+                    "SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0))"
+                ), {"slot_id": str(candidate.slot_id)})
+                taken = await db.scalar(select(func.count()).select_from(appointments).where(
+                    appointments.c.slot_id == candidate.slot_id,
+                    appointments.c.status == "CONFIRMED",
+                ))
+                if taken:
+                    continue
+                row = (await db.execute(insert(appointments).values(
+                    id=uuid4(), patient_id=patient_id, doctor_id=candidate.doctor_id,
+                    slot_id=candidate.slot_id, status="CONFIRMED", note="Khám sức khỏe định kỳ",
+                    snapshot=snapshot, branch_id=UUID(snapshot["branch_id"]),
+                    scheduled_at=datetime.fromisoformat(snapshot["start_time"]),
+                    appointment_type="PERIODIC",
+                ).returning(appointments))).mappings().one()
+                await enqueue(db, row, "appointment.created", request.state.request_id)
+        except IntegrityError:
+            continue
+        return public_appointment(row)
+    raise AppException(409, "Khung giờ vừa hết chỗ, chọn giờ khác", "PERIODIC_SLOT_UNAVAILABLE")
+
+
 @router.patch("/admin/appointments/{appointment_id}/reschedule")
 async def admin_reschedule_appointment(
     appointment_id: UUID, body: AdminReschedule, request: Request, user: Admin, db: DB,
@@ -382,6 +480,18 @@ async def admin_reschedule_appointment(
                 appointments.c.status == "CONFIRMED",
                 appointments.c.id != appointment_id,
             ))
+            if existing["appointment_type"] == "PERIODIC":
+                if confirmed_count:
+                    raise AppException(409, "Khung giờ đã có lịch khác", "SLOT_UNAVAILABLE")
+            else:
+                periodic = await db.scalar(select(func.count()).select_from(appointments).where(
+                    appointments.c.slot_id == body.slot_id,
+                    appointments.c.status == "CONFIRMED",
+                    appointments.c.appointment_type == "PERIODIC",
+                    appointments.c.id != appointment_id,
+                ))
+                if periodic:
+                    raise AppException(409, "Khung giờ đã dành cho khám định kỳ", "SLOT_UNAVAILABLE")
             if confirmed_count >= REQUESTED_SLOT_CAPACITY:
                 raise AppException(
                     409, "Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu", "SLOT_FULL",

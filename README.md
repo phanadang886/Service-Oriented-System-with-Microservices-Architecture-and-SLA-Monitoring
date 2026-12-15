@@ -427,7 +427,7 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 | Trang chủ | Lối tắt đặt lịch, hỏi bác sĩ, bảng giá, lịch sắp tới | Thành |
 | Đăng nhập / Đăng ký (hộp thoại) | Đăng nhập, tạo tài khoản bệnh nhân hoặc bác sĩ | Thành |
 | Danh sách và hồ sơ bác sĩ | Lọc theo khoa, tìm theo tên, xem hồ sơ, điểm đánh giá | Thành |
-| Đặt lịch | Chọn khám tổng quát/định kỳ hoặc theo yêu cầu; bác sĩ, khung giờ; xử lý 409 | Thành |
+| Đặt lịch | Khám định kỳ tự xếp bác sĩ đa khoa ít lịch; khám theo yêu cầu chọn bác sĩ/khung giờ | Thành |
 | Lịch của tôi | Xem, hủy lịch, trạng thái tiếp đón, gửi đánh giá | Đông |
 | Bảng giá dịch vụ | Tra cứu 927 mục giá snapshot | Thành |
 | Hỏi tư vấn | Hộp thư bất đồng bộ, bộ phận tư vấn hoặc bác sĩ trả lời | Thành |
