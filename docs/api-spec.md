@@ -262,12 +262,12 @@ Có thể truyền `branch_id`; nếu bỏ qua, slot thuộc **Chi nhánh chính
 
 Phản hồi hộp thư có `Cache-Control: no-store` và không chứa ID tài khoản người gửi hoặc người nhận.
 
-- `GET` dùng JWT `PATIENT` hoặc `DOCTOR`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `created_at`, `answered_at` (hoặc `null`).
-- `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
+- `GET` dùng JWT `PATIENT`, `DOCTOR` hoặc `ADMIN`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Quản trị viên xem hộp thư bệnh viện để tiếp nhận và phản hồi sau. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `status` (`PENDING` hoặc `ANSWERED`), `created_at`, `answered_at` (hoặc `null`).
+- `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid hoặc null", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `doctor_id` có thể bỏ qua/để `null` để gửi thẳng vào hộp thư bệnh viện; nếu chỉ định bác sĩ thì hồ sơ đó phải đang mở hộp thư hỏi đáp. Đây là thao tác tiếp nhận bất đồng bộ: API lưu câu hỏi và trả về trạng thái `PENDING`; bệnh viện/bác sĩ phản hồi sau qua hộp thư. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
 
 ### PUT `/api/catalog/questions/{question_id}/answer`
 
-Chỉ `DOCTOR` được liên kết với hồ sơ nhận câu hỏi. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
+`DOCTOR` được liên kết với hồ sơ nhận câu hỏi hoặc `ADMIN` của bệnh viện có thể trả lời. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật và chuyển trạng thái sang `ANSWERED`; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
 
 ---
 

@@ -1,22 +1,24 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { bookAppointment, fetchBranches, fetchDoctorSlots } from '../api';
+import { bookAppointment, fetchBranches, fetchDoctorSlots, fetchSlotCapacities } from '../api';
 import Dialog from './Dialog';
 import { Notice, appointmentCode, catalogDatesFor, clinicDateKey, formatPrice, timeLabel } from './shared';
 
 const SLOT_ERRORS = {
   SLOT_TAKEN: { title: 'Khung giờ vừa có người đặt', message: 'Lịch chưa được tạo. Chọn một khung giờ khác.' },
+  SLOT_FULL: { title: 'Khung giờ đã đủ chỗ', message: 'Khung giờ này đã đủ 3 bệnh nhân khám theo yêu cầu. Chọn một khung giờ khác.' },
   SLOT_EXPIRED: { title: 'Khung giờ đã qua', message: 'Chọn khung giờ còn lại hoặc chọn ngày khác.' },
   SLOT_UNAVAILABLE: { title: 'Khung giờ không khả dụng', message: 'Bác sĩ không nhận khung giờ này. Chọn một khung giờ khác.' },
   SLOT_NOT_FOUND: { title: 'Khung giờ không còn trong lịch', message: 'Chọn khung giờ khác sau khi danh sách cập nhật.' },
 };
 
-export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
+export default function BookingModal({ doctor, initialDate = '', isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
   const today = clinicDateKey();
-  const [date, setDate] = useState(null);
+  const [date, setDate] = useState(initialDate || null);
   const [branchId, setBranchId] = useState('');
   const [branches, setBranches] = useState([]);
   const [branchError, setBranchError] = useState(false);
   const [slots, setSlots] = useState([]);
+  const [slotCapacities, setSlotCapacities] = useState({});
   const [selected, setSelected] = useState(null);
   const [lockedSlots, setLockedSlots] = useState({});
   const [note, setNote] = useState('');
@@ -74,7 +76,13 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
           catalogDatesFor(date).map(utcDate => fetchDoctorSlots(doctor.id, utcDate, { branchId, signal })),
         );
         if (signal.aborted) return;
-        setSlots(results.flatMap(data => data.items || []).filter(slot => clinicDateKey(slot.start_time) === date));
+        const nextSlots = results.flatMap(data => data.items || []).filter(slot => clinicDateKey(slot.start_time) === date);
+        const capacityRows = nextSlots.length
+          ? await fetchSlotCapacities(nextSlots.map(slot => slot.id), signal)
+          : [];
+        if (signal.aborted) return;
+        setSlots(nextSlots);
+        setSlotCapacities(Object.fromEntries(capacityRows.map(item => [item.slot_id, item])));
         setLoading(false);
       } catch {
         if (signal.aborted) return;
@@ -89,12 +97,14 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
   function reloadSlots() {
     setLoading(true);
     setLoadError('');
+    setSlotCapacities({});
     setRetry(count => count + 1);
   }
 
   function changeDate(value) {
     setDate(value);
     setSlots([]);
+    setSlotCapacities({});
     setSelected(null);
     setError(null);
     setLoadError('');
@@ -132,13 +142,13 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
     setError(null);
     try {
       const created = await bookAppointment(doctor.id, selected.id, note.trim());
-      lockSlot(selected.id, 'Đã kín');
+      lockSlot(selected.id, 'Đã đặt');
       setSuccess({ id: created.id, date: clinicDateKey(created.slot?.start_time || selected.start_time),
         time: slotLabel(selected), branch: created.branch?.name || selected.branch?.name });
     } catch (err) {
       if (Object.hasOwn(SLOT_ERRORS, err.code)) {
         setError(SLOT_ERRORS[err.code]);
-        const reason = { SLOT_EXPIRED: 'Đã qua', SLOT_TAKEN: 'Đã kín' }[err.code] || 'Không khả dụng';
+        const reason = { SLOT_EXPIRED: 'Đã qua', SLOT_TAKEN: 'Đã kín', SLOT_FULL: 'Đã đủ 3 chỗ' }[err.code] || 'Không khả dụng';
         lockSlot(selected.id, reason);
         reloadSlots();
       } else if (err.status === 401) {
@@ -215,23 +225,27 @@ export default function BookingModal({ doctor, isOpen, onClose, user, onOpenAuth
               ) : (
                 <div className="slots" role="group" aria-labelledby="slot-label">
                   {slots.map(slot => {
+                    const capacity = slotCapacities[slot.id];
                     const locked = new Date(slot.start_time).getTime() <= Date.now() ? 'Đã qua'
-                      : lockedSlots[slot.id] || (slot.is_available === false ? 'Đã kín' : '');
+                      : lockedSlots[slot.id] || (slot.is_available === false ? 'Đã kín' : '')
+                        || (capacity?.is_full ? 'Đã đủ 3 chỗ' : '');
                     const active = selected?.id === slot.id;
                     return (
                       <button type="button" key={slot.id} className="slot" disabled={Boolean(locked) || saving}
                         aria-pressed={active} onClick={() => { setSelected(slot); setError(null); }}>
                         <span className="slot__time">{slotLabel(slot)}</span>
                         {!branchId && slot.branch && <span className="slot__state">{slot.branch.name}</span>}
-                        <span className="slot__state">{locked ? `${locked} · Khoá` : active ? 'Đang chọn' : 'Còn trống'}</span>
+                        <span className="slot__state">{locked ? `${locked} · Khoá` : active ? 'Đang chọn' : capacity ? `Còn ${capacity.remaining}/3 chỗ` : 'Còn trống'}</span>
                       </button>
                     );
                   })}
                 </div>
               )}
-              {!loadError && !loading && slots.some(slot => lockedSlots[slot.id] === 'Đã kín') && (
+              {!loadError && !loading && slots.some(slot =>
+                ['Đã kín', 'Đã đủ 3 chỗ'].includes(lockedSlots[slot.id]) || slotCapacities[slot.id]?.is_full
+              ) && (
                 <button className="btn btn--secondary btn--sm slot-recheck" type="button" disabled={saving} onClick={() => {
-                  setLockedSlots(current => Object.fromEntries(Object.entries(current).filter(([, reason]) => reason !== 'Đã kín')));
+                  setLockedSlots(current => Object.fromEntries(Object.entries(current).filter(([, reason]) => !['Đã kín', 'Đã đủ 3 chỗ'].includes(reason))));
                   setSelected(null);
                   setError(null);
                   reloadSlots();

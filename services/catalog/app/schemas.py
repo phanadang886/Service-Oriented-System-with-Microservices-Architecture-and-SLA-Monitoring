@@ -1,4 +1,5 @@
-from datetime import datetime
+from datetime import date, datetime
+from typing import Literal
 from uuid import UUID
 from pydantic import BaseModel, Field, ConfigDict
 
@@ -44,6 +45,38 @@ class DoctorCreate(BaseModel):
 class DoctorProfile(DoctorOut):
     department_description: str | None
     accepts_questions: bool
+
+
+class PatientRequestCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    patient_name: str = Field(min_length=2, max_length=255)
+    patient_profile_id: str | None = Field(default=None, max_length=100)
+    symptoms: str = Field(min_length=2, max_length=2000)
+    consultation_type: Literal["NORMAL", "REQUESTED"] = "NORMAL"
+    department_id: str | None = None
+    preferred_date: date | None = None
+
+
+class PatientRequestAssign(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    doctor_id: str
+
+
+class PatientRequestView(BaseModel):
+    id: str
+    patient_id: str
+    patient_name: str
+    patient_profile_id: str | None
+    symptoms: str
+    consultation_type: Literal["NORMAL", "REQUESTED"]
+    department_id: str | None
+    department_name: str | None
+    preferred_date: date | None
+    doctor_id: str | None
+    doctor_name: str | None
+    status: Literal["PENDING", "ASSIGNED"]
+    created_at: datetime
+    assigned_at: datetime | None
 
 
 class BranchCreate(BaseModel):

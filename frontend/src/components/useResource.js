@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 export function useResource(load, enabled = true) {
   const [request, setRequest] = useState({});
@@ -15,5 +15,6 @@ export function useResource(load, enabled = true) {
   }, [load, enabled, request]);
   const current = enabled && result?.load === load && result.request === request ? result : null;
   const previous = enabled && result?.load === load ? result?.data : undefined;
-  return { data: current?.data ?? previous, error: current?.error, loading: enabled && !current, reload: () => setRequest({}) };
+  const reload = useCallback(() => setRequest({}), []);
+  return { data: current?.data ?? previous, error: current?.error, loading: enabled && !current, reload };
 }

@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import valid_doctor_accounts
+from services.catalog.app.doctor_accounts import ensure_current_admin, valid_doctor_accounts
 from services.catalog.app.models import Doctor, DoctorQuestion
 from services.common.auth import require_role
 from services.common.errors import AppException
@@ -18,14 +18,14 @@ from services.common.schemas import CurrentUser, PaginationResponse
 router = APIRouter(prefix="/api/catalog/questions", tags=["Doctor questions"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
-DoctorUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR"], complete_profile=True))]
-Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR"], complete_profile=True))]
+StaffUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR", "ADMIN"], complete_profile=True))]
+Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN"], complete_profile=True))]
 
 
 class QuestionCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     id: UUID
-    doctor_id: UUID
+    doctor_id: UUID | None = None
     question: str = Field(min_length=5, max_length=1000)
 
 
@@ -36,18 +36,20 @@ class AnswerWrite(BaseModel):
 
 class QuestionView(BaseModel):
     id: str
-    doctor_id: str
+    doctor_id: str | None
     doctor_name: str
     question: str
     answer: str | None
+    status: Literal["PENDING", "ANSWERED"]
     created_at: datetime
     answered_at: datetime | None
 
 
 def view(question: DoctorQuestion, doctor_name: str) -> QuestionView:
     return QuestionView(
-        id=question.id, doctor_id=question.doctor_id, doctor_name=doctor_name,
+        id=question.id, doctor_id=question.doctor_id, doctor_name=doctor_name or "Bệnh viện MedBooking",
         question=question.question, answer=question.answer,
+        status="ANSWERED" if question.answer else "PENDING",
         created_at=question.created_at, answered_at=question.answered_at,
     )
 
@@ -57,13 +59,20 @@ def doctor_inbox(user_id: str):
 
 
 def thread_query():
-    return select(DoctorQuestion, Doctor.full_name).join(Doctor, Doctor.id == DoctorQuestion.doctor_id)
+    return select(DoctorQuestion, Doctor.full_name).outerjoin(Doctor, Doctor.id == DoctorQuestion.doctor_id)
 
 
 @router.get("", response_model=PaginationResponse[QuestionView])
-async def list_questions(user: Participant, db: DB, page: int = Query(1, ge=1, le=1000000),
+async def list_questions(request: Request, user: Participant, db: DB, page: int = Query(1, ge=1, le=1000000),
                          limit: int = Query(20, ge=1, le=100)):
-    filters = (DoctorQuestion.patient_id == user.id,) if user.role == "PATIENT" else doctor_inbox(user.id)
+    if user.role == "ADMIN":
+        await ensure_current_admin(request, user)
+    if user.role == "PATIENT":
+        filters = (DoctorQuestion.patient_id == user.id,)
+    elif user.role == "DOCTOR":
+        filters = doctor_inbox(user.id)
+    else:
+        filters = ()
     query = thread_query().where(*filters)
     total = await db.scalar(select(func.count()).select_from(query.subquery()))
     rows = await db.execute(query.order_by(DoctorQuestion.created_at.desc(), DoctorQuestion.id)
@@ -74,7 +83,8 @@ async def list_questions(user: Participant, db: DB, page: int = Query(1, ge=1, l
 @router.post("", response_model=QuestionView, status_code=201)
 async def create_question(body: QuestionCreate, user: Patient, db: DB, request: Request, response: Response):
     def replay(existing, doctor_name):
-        if existing.patient_id != user.id or existing.doctor_id != str(body.doctor_id) or existing.question != body.question:
+        requested_doctor_id = str(body.doctor_id) if body.doctor_id else None
+        if existing.patient_id != user.id or existing.doctor_id != requested_doctor_id or existing.question != body.question:
             raise AppException(409, "Mã gửi đã được sử dụng", "QUESTION_ID_REUSED")
         response.status_code = 200
         return view(existing, doctor_name)
@@ -82,21 +92,23 @@ async def create_question(body: QuestionCreate, user: Patient, db: DB, request: 
     existing = (await db.execute(thread_query().where(DoctorQuestion.id == str(body.id)))).one_or_none()
     if existing:
         return replay(*existing)
-    doctor = await db.scalar(select(Doctor).where(Doctor.id == str(body.doctor_id), Doctor.is_active.is_(True)))
-    if doctor is None:
-        raise AppException(404, "Không tìm thấy bác sĩ", "DOCTOR_NOT_FOUND")
-    if not doctor.user_id:
-        raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
-    doctor_id, doctor_user_id = doctor.id, doctor.user_id
-    await db.rollback()
-    if doctor_user_id not in await valid_doctor_accounts(request, [doctor_user_id]):
-        raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
-    # Recheck the assignment after calling Auth, then keep it stable until insertion.
-    doctor_name = await db.scalar(select(Doctor.full_name).where(
-        Doctor.id == doctor_id, Doctor.user_id == doctor_user_id, Doctor.is_active.is_(True),
-    ).with_for_update(read=True))
-    if doctor_name is None:
-        raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
+    doctor_id = doctor_user_id = doctor_name = None
+    if body.doctor_id:
+        doctor = await db.scalar(select(Doctor).where(Doctor.id == str(body.doctor_id), Doctor.is_active.is_(True)))
+        if doctor is None:
+            raise AppException(404, "Không tìm thấy bác sĩ", "DOCTOR_NOT_FOUND")
+        if not doctor.user_id:
+            raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
+        doctor_id, doctor_user_id = doctor.id, doctor.user_id
+        await db.rollback()
+        if doctor_user_id not in await valid_doctor_accounts(request, [doctor_user_id]):
+            raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
+        # Recheck the assignment after calling Auth, then keep it stable until insertion.
+        doctor_name = await db.scalar(select(Doctor.full_name).where(
+            Doctor.id == doctor_id, Doctor.user_id == doctor_user_id, Doctor.is_active.is_(True),
+        ).with_for_update(read=True))
+        if doctor_name is None:
+            raise AppException(409, "Bác sĩ chưa mở hộp thư hỏi đáp", "QUESTIONS_UNAVAILABLE")
     question = DoctorQuestion(id=str(body.id), doctor_id=doctor_id, doctor_user_id=doctor_user_id,
                               patient_id=user.id, question=body.question)
     db.add(question)
@@ -108,23 +120,30 @@ async def create_question(body: QuestionCreate, user: Patient, db: DB, request: 
         if existing:
             return replay(*existing)
         raise
-    return view(question, doctor_name)
+    return view(question, doctor_name or "Bệnh viện MedBooking")
 
 
 @router.put("/{question_id}/answer", response_model=QuestionView)
-async def answer_question(question_id: UUID, body: AnswerWrite, user: DoctorUser, db: DB):
-    owned = thread_query().where(DoctorQuestion.id == str(question_id), *doctor_inbox(user.id))
+async def answer_question(question_id: UUID, body: AnswerWrite, request: Request, user: StaffUser, db: DB):
+    if user.role == "ADMIN":
+        await ensure_current_admin(request, user)
+    owned = thread_query().where(DoctorQuestion.id == str(question_id))
+    if user.role == "DOCTOR":
+        owned = owned.where(*doctor_inbox(user.id))
     match = (await db.execute(owned)).one_or_none()
     if match is None:
         raise AppException(404, "Không tìm thấy câu hỏi", "QUESTION_NOT_FOUND")
     question, doctor_name = match
     if question.answer is None:
-        current_profile = select(Doctor.id).where(
-            Doctor.id == question.doctor_id, Doctor.user_id == user.id, Doctor.is_active.is_(True),
-        ).exists()
+        if user.role == "DOCTOR":
+            current_profile = select(Doctor.id).where(
+                Doctor.id == question.doctor_id, Doctor.user_id == user.id, Doctor.is_active.is_(True),
+            ).exists()
+            answer_filter = (DoctorQuestion.doctor_user_id == user.id, current_profile)
+        else:
+            answer_filter = ()
         await db.execute(update(DoctorQuestion).where(
-            DoctorQuestion.id == question.id, DoctorQuestion.doctor_user_id == user.id,
-            DoctorQuestion.answer.is_(None), current_profile,
+            DoctorQuestion.id == question.id, DoctorQuestion.answer.is_(None), *answer_filter,
         ).values(answer=body.answer, answered_at=datetime.now(timezone.utc)))
         match = (await db.execute(owned.execution_options(populate_existing=True))).one_or_none()
         if match is None:

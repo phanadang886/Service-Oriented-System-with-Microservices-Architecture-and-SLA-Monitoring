@@ -164,12 +164,42 @@ export function submitRating(id, score) {
   });
 }
 
-export function fetchQuestions(page, signal) {
-  return apiRequest(`/catalog/questions?page=${page}&limit=10`, { signal });
+export function submitReview(review) {
+  return apiRequest('/booking/reviews', {
+    method: 'POST', body: JSON.stringify(review),
+  });
+}
+
+export function fetchQuestions(page, signal, limit = 10) {
+  return apiRequest(`/catalog/questions?page=${page}&limit=${limit}`, { signal });
+}
+
+export function createPatientRequest(request) {
+  return apiRequest('/catalog/patient-requests', {
+    method: 'POST',
+    body: JSON.stringify(request),
+  });
+}
+
+export function fetchMyPatientRequests({ page = 1, limit = 20, signal } = {}) {
+  return apiRequest(`/catalog/patient-requests?page=${page}&limit=${limit}`, { signal });
+}
+
+export function fetchAdminPatientRequests({ page = 1, limit = 50, status, signal } = {}) {
+  const params = new URLSearchParams({ page, limit });
+  if (status) params.set('status', status);
+  return apiRequest(`/catalog/admin/requests?${params}`, { signal });
+}
+
+export function assignPatientRequest(requestId, doctorId) {
+  return apiRequest(`/catalog/admin/requests/${encodeURIComponent(requestId)}/assign`, {
+    method: 'PUT',
+    body: JSON.stringify({ doctor_id: doctorId }),
+  });
 }
 
 export function sendQuestion(id, doctor_id, question) {
-  return apiRequest('/catalog/questions', { method: 'POST', body: JSON.stringify({ id, doctor_id, question }) });
+  return apiRequest('/catalog/questions', { method: 'POST', body: JSON.stringify({ id, doctor_id: doctor_id || null, question }) });
 }
 
 export function sendAnswer(id, answer) {
@@ -184,6 +214,12 @@ export async function fetchDoctorSlots(doctor_id, date = '', { upcoming = false,
   if (upcoming) params.append('upcoming', 'true');
   if (branchId) params.set('branch_id', branchId);
   return await apiRequest(`/catalog/doctors/${doctor_id}/slots?${params.toString()}`, { signal });
+}
+
+export function fetchSlotCapacities(slotIds, signal) {
+  const params = new URLSearchParams();
+  slotIds.forEach(slotId => params.append('slot_id', slotId));
+  return apiRequest(`/booking/slots/capacity?${params.toString()}`, { signal, cache: 'no-store' });
 }
 
 export function fetchBranches(page = 1, signal) {
