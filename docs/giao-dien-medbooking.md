@@ -19,7 +19,7 @@ Mục tiêu là giúp người dùng so sánh bác sĩ, đọc phí khám và bi
 
 - **Hồ sơ bác sĩ:** mở bằng tên bác sĩ trong danh sách. Hiện chức danh, chuyên khoa, mô tả khoa nếu có, phí khám, khung giờ mở gần nhất và điểm tổng hợp. Nút **Chọn lịch** mở luồng đặt lịch hiện tại. Hồ sơ thiếu thông tin chỉ hiện dữ liệu có nguồn.
 - **Bảng giá:** dùng danh mục Catalog, tìm theo tên hoặc lọc theo khoa. Giá VND là phí khám minh họa của từng bác sĩ, chưa gồm xét nghiệm và thuốc.
-- **Hỏi bác sĩ:** hộp thư riêng, gửi câu hỏi về lịch và chuẩn bị đi khám. Bệnh nhân xem câu đã gửi; bác sĩ liên kết xem và trả lời câu được gửi cho mình. Có trạng thái **Chờ trả lời/Đã trả lời**, phân trang, tải lại. Không nhập dữ liệu sức khỏe nhạy cảm.
+- **Hỏi bác sĩ:** hộp thư bất đồng bộ, gửi câu hỏi để bệnh viện tiếp nhận và phản hồi sau. Bệnh nhân theo dõi câu đã gửi; tài khoản bác sĩ liên kết hoặc quản trị viên bệnh viện trả lời trong hộp thư. Có trạng thái **Đang chờ bệnh viện phản hồi/Đã trả lời**, tự làm mới định kỳ, phân trang và tải lại. Không nhập dữ liệu sức khỏe nhạy cảm.
 - **Đánh giá:** trong **Lịch của tôi**, bệnh nhân gửi một điểm từ 1 đến 5 cho lịch đã xác nhận và đã qua. Hồ sơ bác sĩ chỉ hiện trung bình và số lượt; khi rỗng ghi **Chưa có đánh giá**.
 - **Cá nhân:** bệnh nhân và bác sĩ được đưa đến đây sau khi đăng nhập nếu chưa hoàn tất hồ sơ. Họ tên và email được điền sẵn; email chỉ đọc. Điền ngày sinh, điện thoại, giới tính, tỉnh/thành, phường/xã và địa chỉ để mở khóa tính năng. Tỉnh/thành và phường/xã nhập bằng văn bản. Form hai cột trên desktop, một cột trên điện thoại. Lễ tân và quản trị chỉ sửa tên hiển thị.
 

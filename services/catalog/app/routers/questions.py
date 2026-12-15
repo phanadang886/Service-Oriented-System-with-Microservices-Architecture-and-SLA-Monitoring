@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
@@ -40,6 +40,7 @@ class QuestionView(BaseModel):
     doctor_name: str
     question: str
     answer: str | None
+    status: Literal["PENDING", "ANSWERED"]
     created_at: datetime
     answered_at: datetime | None
 
@@ -48,6 +49,7 @@ def view(question: DoctorQuestion, doctor_name: str) -> QuestionView:
     return QuestionView(
         id=question.id, doctor_id=question.doctor_id, doctor_name=doctor_name,
         question=question.question, answer=question.answer,
+        status="ANSWERED" if question.answer else "PENDING",
         created_at=question.created_at, answered_at=question.answered_at,
     )
 

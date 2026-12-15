@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { fetchDoctors, fetchQuestions, sendAnswer, sendQuestion } from '../api';
 import { clinicDateKey, Notice, SkeletonRows, timeLabel } from './shared';
 import { useResource } from './useResource';
@@ -73,7 +73,8 @@ function QuestionComposer({ selected, onSelect, onSent, onOpenAuth }) {
 
   return (
     <section className="feature-panel feature-form" aria-labelledby="ask-title">
-      <h2 id="ask-title">Gửi câu hỏi</h2>
+      <h2 id="ask-title">Gửi câu hỏi đến bệnh viện</h2>
+      <p className="field__hint">Bệnh viện sẽ tiếp nhận và phản hồi sau. Đây không phải kênh trò chuyện trực tiếp.</p>
       {selected ? (
         <div className="feature-actions"><strong>{selected.full_name}</strong>
           <button className="btn btn--secondary btn--sm" disabled={busy} onClick={() => { onSelect(null); setError(''); }}>Đổi bác sĩ</button>
@@ -126,14 +127,14 @@ function QuestionThread({ entry, canAnswer, onSent, onOpenAuth }) {
     <li className="feature-panel question-thread">
       <div className="feature-actions">
         <h3>{entry.doctor_name}</h3>
-        <span className={`badge ${entry.answer ? 'badge--confirmed' : 'badge--pending'}`}>
-          {entry.answer ? 'Đã trả lời' : 'Chờ trả lời'}
+        <span className={`badge ${entry.status === 'ANSWERED' || entry.answer ? 'badge--confirmed' : 'badge--pending'}`}>
+          {entry.status === 'ANSWERED' || entry.answer ? 'Đã trả lời' : 'Đang chờ bệnh viện phản hồi'}
         </span>
       </div>
       <p className="field__hint">{clinicDateKey(entry.created_at)} · {timeLabel(entry.created_at)}</p>
       <p className="question-text">{entry.question}</p>
-      {entry.answer && <div className="question-reply"><strong>Phản hồi của bác sĩ</strong><p className="question-text">{entry.answer}</p></div>}
-      {canAnswer && !entry.answer && <FollowUpForm busy={busy} error={error} value={answer} setValue={setAnswer} onSubmit={reply}
+      {entry.answer && <div className="question-reply"><strong>Phản hồi từ bệnh viện</strong><p className="question-text">{entry.answer}</p></div>}
+      {canAnswer && entry.status !== 'ANSWERED' && !entry.answer && <FollowUpForm busy={busy} error={error} value={answer} setValue={setAnswer} onSubmit={reply}
         label="Câu trả lời" minLength={2} fieldId={`reply-${entry.id}`} button="Gửi phản hồi" />}
     </li>
   );
@@ -146,17 +147,29 @@ export default function DoctorQuestions({ user, selected, onSelect, onOpenAuth }
   const isPatient = user?.role === 'PATIENT';
   const isDoctor = user?.role === 'DOCTOR';
   const inbox = useResource(load, isPatient || isDoctor);
+  useEffect(() => {
+    if (!isPatient && !isDoctor) return undefined;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') inbox.reload();
+    };
+    const timer = window.setInterval(refresh, 10000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  }, [isPatient, isDoctor, inbox.reload]);
   return (
     <div className="shell page-block">
       <header className="page-head"><div><p className="eyebrow">Hộp thư riêng</p>
-        <h1>Hỏi bác sĩ</h1><p className="page-head__sub">Gửi câu hỏi về lịch khám và chuẩn bị trước buổi khám.</p></div></header>
-      <Notice>Chỉ người gửi và tài khoản bác sĩ được liên kết xem nội dung. Không gửi hồ sơ hay dữ liệu sức khỏe nhạy cảm. Mục này không dùng cho cấp cứu hoặc thay thế buổi khám.</Notice>
+        <h1>Hỏi bác sĩ</h1><p className="page-head__sub">Gửi câu hỏi để bệnh viện tiếp nhận và phản hồi sau về lịch khám, chuẩn bị trước buổi khám.</p></div></header>
+      <Notice>Đây là hộp thư bất đồng bộ: bệnh viện tiếp nhận câu hỏi, xử lý sau và gửi phản hồi trong hộp thư của bạn. Chỉ người gửi và tài khoản bác sĩ được liên kết xem nội dung. Không gửi hồ sơ hay dữ liệu sức khỏe nhạy cảm; mục này không dùng cho cấp cứu hoặc thay thế buổi khám.</Notice>
       {!user && <div className="empty"><p>Đăng nhập để sử dụng hộp thư hỏi đáp.</p>
         <button className="btn btn--primary" onClick={onOpenAuth}>Đăng nhập</button></div>}
       {user && !isPatient && !isDoctor && <p>Hộp thư dành cho tài khoản bệnh nhân và bác sĩ.</p>}
       <div className="feature-stack">
         {isPatient && <QuestionComposer selected={selected} onSelect={onSelect} onOpenAuth={onOpenAuth}
-          onSent={() => { setPage(1); inbox.reload(); setFlash('Đã gửi câu hỏi. Bạn có thể xem phản hồi ở đây.'); }} />}
+          onSent={() => { setPage(1); inbox.reload(); setFlash('Bệnh viện đã tiếp nhận câu hỏi. Bạn sẽ nhận phản hồi sau tại hộp thư này.'); }} />}
         {(isPatient || isDoctor) && <section aria-labelledby="inbox-title">
           <div className="section-head"><h2 id="inbox-title">{isPatient ? 'Câu hỏi của tôi' : 'Câu hỏi được gửi đến'}</h2>
             <button className="btn btn--secondary btn--sm" onClick={inbox.reload}>Tải lại</button></div>

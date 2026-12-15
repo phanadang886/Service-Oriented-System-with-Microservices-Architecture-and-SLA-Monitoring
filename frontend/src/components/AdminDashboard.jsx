@@ -113,7 +113,7 @@ export default function AdminDashboard({ user, onLogout }) {
       <div className="admin-stats">
         <div className="admin-stat"><strong>{requestTotal}</strong><span>Yêu cầu khám thông thường</span></div>
         <div className="admin-stat"><strong>{requests.filter(item => item.status === 'PENDING').length}</strong><span>Đang chờ phân công</span></div>
-        <div className="admin-stat"><strong>{questions.filter(item => !item.answer).length}</strong><span>Tin nhắn chưa trả lời</span></div>
+        <div className="admin-stat"><strong>{questions.filter(item => item.status !== 'ANSWERED' && !item.answer).length}</strong><span>Câu hỏi chờ phản hồi</span></div>
       </div>
 
       {loading ? <SkeletonRows rows={4} label="Đang tải khu vực quản trị" /> : (
@@ -141,12 +141,12 @@ export default function AdminDashboard({ user, onLogout }) {
           </section>
 
           <section className="feature-panel admin-panel" aria-labelledby="admin-messages-title">
-            <div className="section-head"><div><p className="home-kicker">HỎI ĐÁP</p><h2 id="admin-messages-title">Tin nhắn người bệnh</h2></div></div>
+            <div className="section-head"><div><p className="home-kicker">HỎI ĐÁP BẤT ĐỒNG BỘ</p><h2 id="admin-messages-title">Câu hỏi người bệnh</h2><p className="field__hint">Tự động cập nhật mỗi 10 giây; bệnh viện có thể phản hồi sau.</p></div></div>
             {!questions.length && <div className="empty"><p>Chưa có tin nhắn nào.</p></div>}
             <div className="admin-question-list">
               {questions.map(question => (
                 <article className="admin-question" key={question.id}>
-                  <div className="admin-question__head"><strong>{question.doctor_name}</strong><span className={`badge ${question.answer ? 'badge--confirmed' : 'badge--pending'}`}>{question.answer ? 'Đã trả lời' : 'Chờ trả lời'}</span></div>
+                  <div className="admin-question__head"><strong>{question.doctor_name}</strong><span className={`badge ${question.status === 'ANSWERED' || question.answer ? 'badge--confirmed' : 'badge--pending'}`}>{question.status === 'ANSWERED' || question.answer ? 'Đã trả lời' : 'Chờ bệnh viện phản hồi'}</span></div>
                   <p className="field__hint">{clinicDateKey(question.created_at)} · {timeLabel(question.created_at)}</p>
                   <p>{question.question}</p>
                   {question.answer ? <div className="question-reply"><strong>Phản hồi</strong><p>{question.answer}</p></div> : <div className="admin-question__reply"><textarea className="textarea" rows={3} placeholder="Nhập phản hồi cho người bệnh" value={reply[question.id] || ''} onChange={event => setReply(current => ({ ...current, [question.id]: event.target.value }))} /><button className="btn btn--primary btn--sm" disabled={String(reply[question.id] || '').trim().length < 2 || busy === `question:${question.id}`} onClick={() => answer(question)}>{busy === `question:${question.id}` ? 'Đang gửi…' : 'Trả lời'}</button></div>}
