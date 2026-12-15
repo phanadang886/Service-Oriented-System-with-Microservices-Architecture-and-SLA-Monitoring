@@ -199,7 +199,7 @@ export function assignPatientRequest(requestId, doctorId) {
 }
 
 export function sendQuestion(id, doctor_id, question) {
-  return apiRequest('/catalog/questions', { method: 'POST', body: JSON.stringify({ id, doctor_id, question }) });
+  return apiRequest('/catalog/questions', { method: 'POST', body: JSON.stringify({ id, doctor_id: doctor_id || null, question }) });
 }
 
 export function sendAnswer(id, answer) {

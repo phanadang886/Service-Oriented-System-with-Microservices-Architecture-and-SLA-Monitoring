@@ -47,19 +47,20 @@ function QuestionComposer({ selected, onSelect, onSent, onOpenAuth }) {
   async function submit(event) {
     event.preventDefault();
     const text = question.trim();
-    if (busy || !selected || text.length < 5) return;
-    if (intent.current?.doctor !== selected.id || intent.current?.text !== text) {
+    const selectedDoctorId = selected?.id || null;
+    if (busy || text.length < 5) return;
+    if (intent.current?.doctor !== selectedDoctorId || intent.current?.text !== text) {
       // Keep the same identifier if the response is lost and the patient retries.
       const bytes = crypto.getRandomValues(new Uint8Array(16));
       bytes[6] = (bytes[6] & 15) | 64;
       bytes[8] = (bytes[8] & 63) | 128;
       const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-      intent.current = { doctor: selected.id, text, id: hex.replace(/^(........)(....)(....)(....)/, '$1-$2-$3-$4-') };
+      intent.current = { doctor: selectedDoctorId, text, id: hex.replace(/^(........)(....)(....)(....)/, '$1-$2-$3-$4-') };
     }
     setBusy(true);
     setError('');
     try {
-      await sendQuestion(intent.current.id, selected.id, text);
+      await sendQuestion(intent.current.id, selectedDoctorId, text);
       intent.current = null;
       setQuestion('');
       onSent();
@@ -84,13 +85,13 @@ function QuestionComposer({ selected, onSelect, onSent, onOpenAuth }) {
           {choices.loading && <SkeletonRows rows={2} label="Đang tải bác sĩ" />}
           {choices.error && <Notice tone="error" title="Không tải được bác sĩ">
             <button className="btn btn--secondary btn--sm" onClick={choices.reload}>Thử lại</button></Notice>}
-          {choices.data?.total === 0 && <p>Chưa có bác sĩ mở hộp thư hỏi đáp.</p>}
+          {choices.data?.total === 0 && <p>Bạn có thể gửi câu hỏi trực tiếp đến bệnh viện.</p>}
           {choices.data?.total > 0 && <>
             <div className="field">
               <label className="field__label" htmlFor="question-doctor">Chọn bác sĩ nhận câu hỏi</label>
               <select id="question-doctor" className="select" value="" onChange={event =>
                 onSelect(choices.data.items.find(doctor => doctor.id === event.target.value))}>
-                <option value="">Chọn bác sĩ</option>
+                <option value="">Bệnh viện tiếp nhận (không chọn bác sĩ)</option>
                 {choices.data.items.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.full_name}</option>)}
               </select>
             </div>
@@ -98,8 +99,8 @@ function QuestionComposer({ selected, onSelect, onSent, onOpenAuth }) {
           </>}
         </>
       )}
-      {selected && <FollowUpForm busy={busy} error={error} value={question} setValue={setQuestion} onSubmit={submit}
-        label="Câu hỏi của bạn" minLength={5} fieldId="question-text" button="Gửi câu hỏi" />}
+      <FollowUpForm busy={busy} error={error} value={question} setValue={setQuestion} onSubmit={submit}
+        label="Câu hỏi của bạn" minLength={5} fieldId="question-text" button="Gửi câu hỏi" />
     </section>
   );
 }
@@ -163,7 +164,6 @@ export default function DoctorQuestions({ user, selected, onSelect, onOpenAuth }
     <div className="shell page-block">
       <header className="page-head"><div><p className="eyebrow">Hộp thư riêng</p>
         <h1>Hỏi bác sĩ</h1><p className="page-head__sub">Gửi câu hỏi để bệnh viện tiếp nhận và phản hồi sau về lịch khám, chuẩn bị trước buổi khám.</p></div></header>
-      <Notice>Đây là hộp thư bất đồng bộ: bệnh viện tiếp nhận câu hỏi, xử lý sau và gửi phản hồi trong hộp thư của bạn. Chỉ người gửi và tài khoản bác sĩ được liên kết xem nội dung. Không gửi hồ sơ hay dữ liệu sức khỏe nhạy cảm; mục này không dùng cho cấp cứu hoặc thay thế buổi khám.</Notice>
       {!user && <div className="empty"><p>Đăng nhập để sử dụng hộp thư hỏi đáp.</p>
         <button className="btn btn--primary" onClick={onOpenAuth}>Đăng nhập</button></div>}
       {user && !isPatient && !isDoctor && <p>Hộp thư dành cho tài khoản bệnh nhân và bác sĩ.</p>}

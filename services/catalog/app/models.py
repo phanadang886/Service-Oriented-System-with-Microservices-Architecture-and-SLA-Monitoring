@@ -65,8 +65,8 @@ class DoctorQuestion(Base):
     __tablename__ = "doctor_questions"
 
     id = Column(String(36), primary_key=True)
-    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=False)
-    doctor_user_id = Column(String(36), nullable=False, index=True)
+    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=True)
+    doctor_user_id = Column(String(36), nullable=True, index=True)
     patient_id = Column(String(36), nullable=False, index=True)
     question = Column(Text, nullable=False)
     answer = Column(Text)
