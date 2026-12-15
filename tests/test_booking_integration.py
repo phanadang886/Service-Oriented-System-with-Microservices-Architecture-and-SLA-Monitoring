@@ -52,16 +52,16 @@ async def test_database_allows_only_one_confirmed_booking_for_a_slot():
 
 
 @pytest.mark.asyncio
-async def test_two_patients_contend_for_one_slot():
+async def test_slot_capacity_accepts_three_of_four_concurrent_patients():
     gateway = os.getenv("TEST_BOOKING_GATEWAY_URL")
     doctor = os.getenv("TEST_BOOKING_DOCTOR_ID")
     slot = os.getenv("TEST_BOOKING_SLOT_ID")
     if not all((gateway, doctor, slot)):
-        pytest.skip("Set TEST_BOOKING_GATEWAY_URL, TEST_BOOKING_DOCTOR_ID and TEST_BOOKING_SLOT_ID")
+        pytest.skip("Set TEST_BOOKING_GATEWAY_URL, TEST_BOOKING_DOCTOR_ID and TEST_BOOKING_SLOT_ID with a free slot")
 
     async with AsyncClient(base_url=gateway, timeout=15) as client:
         headers = []
-        for _ in range(2):
+        for _ in range(4):
             credentials = {"email": f"booking-{uuid4().hex}@example.com", "password": "Booking123!"}
             register = await client.post(
                 "/api/auth/register",
@@ -81,9 +81,11 @@ async def test_two_patients_contend_for_one_slot():
             for auth in headers
         ))
         try:
-            assert sorted(res.status_code for res in responses) == [201, 409], [res.text for res in responses]
+            assert sorted(res.status_code for res in responses) == [201, 201, 201, 409], [
+                res.text for res in responses
+            ]
             rejected = next(res for res in responses if res.status_code == 409)
-            assert rejected.json()["code"] == "SLOT_TAKEN"
+            assert rejected.json()["code"] == "SLOT_FULL"
         finally:
             for res, auth in zip(responses, headers):
                 if res.status_code == 201:

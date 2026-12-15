@@ -34,7 +34,7 @@ async def verify_booking(http: httpx.AsyncClient) -> None:
     slots = (await request("GET", f"/api/catalog/doctors/{doctor_id}/slots?upcoming=true&limit=100", 200)).json()["items"]
     future = [s for s in slots if s["is_available"] and datetime.fromisoformat(s["start_time"]) > datetime.now(timezone.utc)]
     assert future, "Seed the isolated stack with current time slots before checking Booking"
-    # Seed may have booked some slots. Try another if both clients receive SLOT_TAKEN.
+    # A slot accepts up to three confirmed appointments. Pick one with room for two.
     left, right = await register(), await register()
     for number, slot in enumerate(future):
         prefix = f"week2-{uuid4().hex[:10]}-{number}"
@@ -44,21 +44,20 @@ async def verify_booking(http: httpx.AsyncClient) -> None:
             for i, headers in enumerate((left, right))
         ))
         counts = Counter(r.status_code for r in responses)
-        if counts == {409: 2} and all(r.json().get("code") == "SLOT_TAKEN" for r in responses):
+        if counts.get(409) == 2:
             continue
-        assert counts == {201: 1, 409: 1}, [(r.status_code, r.text) for r in responses]
+        assert counts == {201: 2}, [(r.status_code, r.text) for r in responses]
         break
     else:
-        raise AssertionError("No unbooked slot available")
+        raise AssertionError("No slot with two free places")
 
-    winner = next(i for i, reply in enumerate(responses) if reply.status_code == 201)
-    created = responses[winner].json()
+    created = responses[0].json()
     assert created["status"] == "CONFIRMED" and created["slot"]["id"] == slot["id"]
-    assert responses[1 - winner].json()["code"] == "SLOT_TAKEN"
-    owner, other = (left, right) if winner == 0 else (right, left)
-    request_id = f"{prefix}-{winner}"
-    assert responses[winner].headers["x-request-id"] == request_id
-    print(f"Concurrent POST: 1 HTTP 201, 1 HTTP 409 SLOT_TAKEN; request_id={request_id}")
+    assert responses[1].json()["status"] == "CONFIRMED"
+    owner, other = left, right
+    request_id = f"{prefix}-0"
+    assert responses[0].headers["x-request-id"] == request_id
+    print(f"Concurrent POST: 2 HTTP 201 (capacity 3); request_id={request_id}")
 
     detail_path = f"/api/booking/appointments/{created['id']}"
     assert (await request("GET", detail_path, 200, headers=owner)).json()["id"] == created["id"]
@@ -86,9 +85,9 @@ async def verify_booking(http: httpx.AsyncClient) -> None:
     assert len({entry["event_id"] for entry in logs["items"]}) == 2, logs
     print("Notification API: one SENT record each for creation and cancellation")
 
-    rebooked = await request("POST", "/api/booking/appointments", 201, headers=other, json=payload)
+    rebooked = await request("POST", "/api/booking/appointments", 201, headers=owner, json=payload)
     assert rebooked.json()["slot"]["id"] == slot["id"]
-    await request("PATCH", f"/api/booking/appointments/{rebooked.json()['id']}/cancel", 200, headers=other)
+    await request("PATCH", f"/api/booking/appointments/{rebooked.json()['id']}/cancel", 200, headers=owner)
     print("Rebook after cancel: HTTP 201")
 
     await request("POST", "/api/booking/appointments", 404, headers=owner,

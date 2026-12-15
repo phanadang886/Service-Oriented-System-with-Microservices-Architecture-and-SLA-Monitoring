@@ -12,7 +12,7 @@ Mỗi dịch vụ sở hữu một cơ sở dữ liệu PostgreSQL riêng. Các 
 
 ### 2.1 Hai bệnh nhân đặt cùng khung giờ
 
-Migration Booking tạo chỉ mục duy nhất trên `slot_id` cho các lịch còn ở trạng thái `CONFIRMED`. Khi hai giao dịch tìm cách ghi lịch xác nhận cho cùng một khung giờ, PostgreSQL chỉ chấp nhận một lịch. Booking chuyển lỗi vi phạm ràng buộc này thành HTTP `409 SLOT_TAKEN`. Khi lịch đã hủy, dòng dữ liệu rời khỏi phạm vi của chỉ mục và khung giờ có thể được đặt lại.
+Booking giới hạn 3 lịch khám theo yêu cầu cho mỗi khung giờ. Trong một giao dịch, Booking lấy khoá theo `slot_id`, đếm số lịch `CONFIRMED`, rồi mới ghi lịch mới nếu còn chỗ. Request đến sau chờ khoá nên không thể cùng thấy một chỗ trống. Khi đã đủ 3 lịch, API trả HTTP `409 SLOT_FULL`. Lịch đã hủy không tính vào sức chứa, nên khung giờ vẫn nhận lịch mới sau khi hủy. Revision `0007` đã bỏ chỉ mục duy nhất `uniq_active_slot` từng chỉ cho phép một lịch mỗi khung giờ.
 
 ![Sơ đồ xử lý hai bệnh nhân đặt cùng khung giờ](diagrams/dat-lich-dong-thoi.svg)
 
@@ -42,7 +42,7 @@ Các ngưỡng trong bảng là mục tiêu. Phần kết quả cần đưa vào
 ## 4. Kiểm chứng khi tích hợp
 
 - Bộ kiểm thử sẵn có kiểm tra đăng nhập thành công và cách Auth từ chối thông tin đăng nhập sai.
-- Kiểm thử tại PostgreSQL cạnh tranh ghi hai lịch vào một khung giờ và thử đặt lại sau khi hủy. Kiểm thử qua Nginx với hai yêu cầu đồng thời cho kết quả một HTTP `201` và một HTTP `409 SLOT_TAKEN`.
+- Kiểm thử 4 yêu cầu đồng thời vào cùng một khung giờ qua Nginx: 3 HTTP `201`, 1 HTTP `409 SLOT_FULL`; PostgreSQL giữ đúng 3 dòng `CONFIRMED`. Sau khi hủy cả 3 lịch, khung giờ còn 0 dòng xác nhận và nhận được lịch mới.
 - Kiểm thử Notification gửi lại cùng một sự kiện và kiểm tra mỗi người nhận chỉ có một thông báo. Kiểm thử cũng mô phỏng worker dừng trước khi ghi, DB tạm thất bại và một sự kiện JSON hỏng đứng trước sự kiện hợp lệ.
 - Trong Prometheus, kiểm tra các job `auth`, `catalog`, `booking`, `notification`, `nginx` và `cadvisor` ở trang **Targets**. Trong Grafana, mở dashboard **Giám sát SLA đặt lịch khám** và tạo lưu lượng để kiểm tra các biểu đồ.
 

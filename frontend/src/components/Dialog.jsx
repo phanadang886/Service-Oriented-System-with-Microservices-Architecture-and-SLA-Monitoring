@@ -1,7 +1,14 @@
 import React, { useLayoutEffect, useRef } from 'react';
 
+function isOutside(element, clientX, clientY) {
+  const bounds = element.getBoundingClientRect();
+  return clientX < bounds.left || clientX > bounds.right ||
+    clientY < bounds.top || clientY > bounds.bottom;
+}
+
 export default function Dialog({ open, variant, title, subtitle, onClose, busy = false, children }) {
   const dialogRef = useRef(null);
+  const pressedOutside = useRef(false);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -21,12 +28,16 @@ export default function Dialog({ open, variant, title, subtitle, onClose, busy =
         event.preventDefault();
         if (!busy) onClose();
       }}
+      onPointerDown={event => {
+        pressedOutside.current = event.target === event.currentTarget &&
+          isOutside(event.currentTarget, event.clientX, event.clientY);
+      }}
+      onPointerCancel={() => { pressedOutside.current = false; }}
       onClick={event => {
-        if (!busy && event.target === event.currentTarget) {
-          const bounds = event.currentTarget.getBoundingClientRect();
-          if (event.clientX < bounds.left || event.clientX > bounds.right ||
-              event.clientY < bounds.top || event.clientY > bounds.bottom) onClose();
-        }
+        const outside = event.target === event.currentTarget &&
+          isOutside(event.currentTarget, event.clientX, event.clientY);
+        if (!busy && pressedOutside.current && outside) onClose();
+        pressedOutside.current = false;
       }}
     >
       <header className="dialog__head">

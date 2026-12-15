@@ -1,5 +1,5 @@
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx
@@ -78,6 +78,21 @@ async def doctor_schedule_slots(
     return result
 
 
+class PatientAccount(BaseModel):
+    id: UUID
+    email: str
+    full_name: str
+    role: str
+
+
+async def patient_account(request: Request, patient_id: UUID) -> PatientAccount:
+    base = os.getenv("AUTH_INTERNAL_URL", "http://auth-service:8001").rstrip("/")
+    return await upstream(
+        request, base, f"/internal/auth/users/{patient_id}", PatientAccount,
+        not_found=("Không tìm thấy bệnh nhân", "PATIENT_NOT_FOUND"),
+    )
+
+
 async def booking_snapshot(request: Request, doctor_id: UUID, slot_id: UUID) -> dict:
     slot = await upstream(
         request, os.getenv("CATALOG_INTERNAL_URL", "http://catalog-service:8002").rstrip("/"),
@@ -87,6 +102,9 @@ async def booking_snapshot(request: Request, doctor_id: UUID, slot_id: UUID) -> 
         raise AppException(503, "Catalog trả về khung giờ không khớp", "DEPENDENCY_UNAVAILABLE")
     if slot.start_time <= datetime.now(slot.start_time.tzinfo):
         raise AppException(409, "Khung giờ đã qua", "SLOT_EXPIRED")
+    clinic_tz = timezone(timedelta(hours=7))
+    if slot.start_time.astimezone(clinic_tz).date() > datetime.now(clinic_tz).date() + timedelta(days=14):
+        raise AppException(409, "Chỉ đặt lịch trong 14 ngày tới", "SLOT_OUT_OF_RANGE")
     if not slot.is_available:
         raise AppException(409, "Khung giờ không mở đặt lịch", "SLOT_UNAVAILABLE")
     patient = await upstream(

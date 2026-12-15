@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime, timezone
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, Index, Text, func, text
+from sqlalchemy import Column, String, Integer, Boolean, Date, DateTime, ForeignKey, Index, Text, func, text
 from sqlalchemy.orm import relationship
 from services.catalog.app.database import Base
 
@@ -65,10 +65,48 @@ class DoctorQuestion(Base):
     __tablename__ = "doctor_questions"
 
     id = Column(String(36), primary_key=True)
-    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=False)
-    doctor_user_id = Column(String(36), nullable=False, index=True)
+    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="CASCADE"), nullable=True)
+    doctor_user_id = Column(String(36), nullable=True, index=True)
     patient_id = Column(String(36), nullable=False, index=True)
+    patient_name = Column(String(255), nullable=True)
     question = Column(Text, nullable=False)
     answer = Column(Text)
     created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     answered_at = Column(DateTime(timezone=True))
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_by = Column(String(36), nullable=True)
+
+
+class DoctorQuestionReply(Base):
+    __tablename__ = "question_replies"
+
+    id = Column(String(36), primary_key=True)
+    question_id = Column(String(36), ForeignKey("doctor_questions.id", ondelete="CASCADE"), nullable=False, index=True)
+    author_id = Column(String(36), nullable=True)
+    author_role = Column(String(20), nullable=False)
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class PatientRequest(Base):
+    """A normal consultation request waiting for admin triage."""
+
+    __tablename__ = "patient_requests"
+
+    id = Column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    patient_id = Column(String(36), nullable=False, index=True)
+    patient_profile_id = Column(String(100), nullable=True)
+    patient_name = Column(String(255), nullable=False)
+    symptoms = Column(Text, nullable=False)
+    consultation_type = Column(String(16), nullable=False, server_default="NORMAL")
+    department_id = Column(String(36), ForeignKey("departments.id", ondelete="SET NULL"), nullable=True, index=True)
+    preferred_date = Column(Date, nullable=True)
+    doctor_id = Column(String(36), ForeignKey("doctors.id", ondelete="SET NULL"), nullable=True, index=True)
+    status = Column(String(16), nullable=False, server_default="PENDING", index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    assigned_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_at = Column(DateTime(timezone=True), nullable=True)
+    resolved_by = Column(String(36), nullable=True)
+
+    department = relationship("Department", lazy="joined")
+    doctor = relationship("Doctor", lazy="joined")

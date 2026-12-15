@@ -36,7 +36,7 @@ DATA_DIR = ROOT / "data"
 MORNING_HOURS = (8, 9, 10)
 AFTERNOON_HOURS = (14, 15, 16)
 SLOT_MINUTES = 30
-SLOT_DAYS = 5
+SLOT_DAYS = 10
 
 TEST_PATIENTS = 10
 TEST_APPOINTMENTS = 20
@@ -75,7 +75,7 @@ def read_csv(name: str) -> list[dict[str, str]]:
     path = DATA_DIR / name
     if not path.exists():
         raise FileNotFoundError(f"Khong thay {path}")
-    with path.open(encoding="utf-8", newline="") as handle:
+    with path.open(encoding="utf-8-sig", newline="") as handle:
         return list(csv.DictReader(handle))
 
 
@@ -179,7 +179,7 @@ def seed_doctors(conn: psycopg.Connection, departments: dict[str, str]) -> list[
 
 
 def build_slot_times(first_day: date | None = None) -> list[tuple[datetime, datetime]]:
-    """Sinh khung gio cho 5 ngay lam viec, bo Thu Bay va Chu Nhat."""
+    """Sinh khung gio cho 10 ngay lam viec (khoang 2 tuan), bo Thu Bay va Chu Nhat."""
     if first_day is None:
         first_day = datetime.now(VN_TZ).date() + timedelta(days=1)
     result: list[tuple[datetime, datetime]] = []

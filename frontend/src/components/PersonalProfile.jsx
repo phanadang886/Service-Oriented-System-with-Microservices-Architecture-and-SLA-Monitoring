@@ -7,7 +7,7 @@ const ROLES = { PATIENT: 'Bệnh nhân', DOCTOR: 'Bác sĩ', ADMIN: 'Quản tr�
 const GENDERS = [['MALE', 'Nam'], ['FEMALE', 'Nữ'], ['OTHER', 'Khác'], ['PREFER_NOT_TO_SAY', 'Không muốn cung cấp']];
 const FIELDS = [
   ['full_name', 'Họ và tên', { autoComplete: 'name', minLength: 2, maxLength: 255 }],
-  ['date_of_birth', 'Ngày sinh', { type: 'date', autoComplete: 'bday', min: '1900-01-01' }],
+  ['date_of_birth', 'Ngày sinh', { type: 'text', inputMode: 'numeric', autoComplete: 'bday', placeholder: 'dd/mm/yyyy', maxLength: 10 }],
   ['phone', 'Số điện thoại', { type: 'tel', autoComplete: 'tel', maxLength: 24, placeholder: '0901234567' }],
   ['email', 'Email đăng nhập', { type: 'email', readOnly: true }],
   ['gender', 'Giới tính'],
@@ -15,6 +15,30 @@ const FIELDS = [
   ['ward', 'Phường/Xã', { minLength: 2, maxLength: 100 }],
   ['address', 'Địa chỉ', { autoComplete: 'street-address', minLength: 3, maxLength: 255 }],
 ];
+
+function dateForPicker(value) {
+  const raw = String(value || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const match = raw.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
+  if (!match) return '';
+  return `${match[3]}-${match[2].padStart(2, '0')}-${match[1].padStart(2, '0')}`;
+}
+
+function displayDate(value) {
+  const raw = String(value || '');
+  const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : raw;
+}
+
+function normalizeDate(value) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const iso = dateForPicker(raw);
+  if (!iso || iso < '1900-01-01' || iso > clinicDateKey()) return null;
+  const parsed = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== iso) return null;
+  return iso;
+}
 
 export function needsPersonalProfile(user) {
   return ['PATIENT', 'DOCTOR'].includes(user?.role) && user.profile_complete !== true;
@@ -36,7 +60,14 @@ function PersonalForm({ profile, required, onUpdated, onOpenAuth }) {
     setError('');
     setSaved(false);
     try {
-      const body = Object.fromEntries(fields.filter(([name]) => name !== 'email').map(([name]) => [name, values[name].trim()]));
+      const body = Object.fromEntries(fields.filter(([name]) => name !== 'email').map(([name]) => {
+        const value = values[name].trim();
+        return [name, name === 'date_of_birth' ? normalizeDate(value) : value];
+      }));
+      if (extended && !body.date_of_birth) {
+        setError('Ngày sinh không hợp lệ. Vui lòng nhập theo dạng dd/mm/yyyy.');
+        return;
+      }
       let updated;
       if (extended) {
         const response = await savePersonalProfile(body);
@@ -72,6 +103,15 @@ function PersonalForm({ profile, required, onUpdated, onOpenAuth }) {
                 <option value="">Chọn giới tính</option>
                 {GENDERS.map(([key, text]) => <option key={key} value={key}>{text}</option>)}
               </select>
+            ) : name === 'date_of_birth' ? (
+              <div className="date-input-wrap profile-date-input">
+                <input {...attributes} id={`profile-${name}`} className="input" required value={displayDate(values[name])}
+                  disabled={busy} onChange={event => { setValues({ ...values, [name]: event.target.value }); setSaved(false); }} />
+                <span className="date-picker-icon" aria-hidden="true">▣</span>
+                <input type="date" className="date-picker-native" aria-label="Chọn ngày sinh" min="1900-01-01" max={clinicDateKey()}
+                  value={dateForPicker(values[name])} disabled={busy}
+                  onChange={event => { setValues({ ...values, [name]: event.target.value }); setSaved(false); }} />
+              </div>
             ) : (
               <input {...attributes} id={`profile-${name}`} className="input" required={!attributes?.readOnly}
                 max={name === 'date_of_birth' ? clinicDateKey() : undefined} disabled={busy} value={values[name]}

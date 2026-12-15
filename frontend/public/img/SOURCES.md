@@ -14,6 +14,10 @@ Không dùng ảnh cho mục đích xây dựng sản phẩm cạnh tranh trực
 
 Logo `logo.svg` do nhóm tự vẽ, không lấy từ bên ngoài.
 
+Ảnh banner trang chủ `umc-hospital-banner.png` được tải từ banner công khai của
+Bệnh viện Đại học Y Dược TP. Hồ Chí Minh và lưu cục bộ để bản demo không phụ
+thuộc vào kết nối mạng: https://console.bvdaihoc.com.vn/uploads/Demo/Banner%20Trang%20chu%CC%89/banner%20website%20update%202403.png
+
 **Không dùng ảnh chân dung cho thẻ bác sĩ.** Danh mục bác sĩ lấy từ nguồn công khai
 (xem `data/SOURCES.md`); gán ảnh người khác vào tên bác sĩ thật là thông tin sai.
 Thẻ bác sĩ dùng chữ viết tắt của tên.

@@ -33,3 +33,15 @@ ratings = Table(
     Column("score", Integer, nullable=False),
     CheckConstraint("score BETWEEN 1 AND 5", name="ck_appointment_rating_score"),
 )
+
+reviews = Table(
+    "service_reviews", metadata,
+    Column("id", Uuid, primary_key=True),
+    Column("patient_id", Uuid, nullable=False, index=True),
+    Column("department_id", Uuid, nullable=False, index=True),
+    Column("doctor_id", Uuid, nullable=True, index=True),
+    Column("score", Integer, nullable=False),
+    Column("review", Text, nullable=False, server_default=""),
+    Column("created_at", DateTime(timezone=True), server_default=func.now(), nullable=False),
+    CheckConstraint("score BETWEEN 1 AND 5", name="ck_service_review_score"),
+)

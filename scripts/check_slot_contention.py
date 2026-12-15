@@ -1,8 +1,8 @@
 """Week 4 task 59: 50 clients book the same slot at once.
 
 Everything runs through the gateway, so the check covers Nginx, Booking and
-the partial unique index together. Pass condition: one HTTP 201, 49 HTTP 409
-SLOT_TAKEN, and exactly one CONFIRMED row for the slot in booking_db.
+the per-slot transaction lock together. Pass condition: three HTTP 201, 47 HTTP
+409 SLOT_FULL, and exactly three CONFIRMED rows for the slot in booking_db.
 
     python scripts/check_slot_contention.py --users 50
 """
@@ -26,7 +26,7 @@ load_dotenv(ROOT / ".env")
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from load.contention import evaluate
+from load.contention import CAPACITY, evaluate
 
 
 def dsn(port: str | None) -> str:
@@ -47,10 +47,10 @@ def count_confirmed(port: str | None, slot_id: str) -> int:
 
 
 def pick_free_slot(port: str | None, candidates: list[str]) -> str:
-    """Return the first candidate without a confirmed booking.
+    """Return the first candidate with free capacity.
 
-    A previous run leaves its winner in place as evidence, so a rerun must
-    not reuse that slot and report 50 rejections as a failure.
+    A previous run leaves its three confirmed bookings in place as evidence,
+    so a rerun must skip a full slot and report a failure for the wrong reason.
     """
     with psycopg.connect(dsn(port)) as connection:
         with connection.cursor() as cursor:
@@ -59,9 +59,9 @@ def pick_free_slot(port: str | None, candidates: list[str]) -> str:
                     "SELECT count(*) FROM appointments WHERE slot_id = %s AND status = 'CONFIRMED'",
                     (slot_id,),
                 )
-                if cursor.fetchone()[0] == 0:
+                if cursor.fetchone()[0] < CAPACITY:
                     return slot_id
-    raise RuntimeError("every candidate slot already has a confirmed booking")
+    raise RuntimeError("every candidate slot is already at capacity")
 
 
 async def login_all(http: httpx.AsyncClient, users: list[dict]) -> list[dict[str, str]]:

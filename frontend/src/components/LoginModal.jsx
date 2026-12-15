@@ -8,7 +8,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('PATIENT');
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
 
@@ -19,7 +18,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
     setLoading(true);
     try {
       if (mode === 'register') {
-        await registerUser(email.trim(), password, fullName.trim(), role);
+        await registerUser(email.trim(), password, fullName.trim());
       }
       await loginUser(email.trim(), password);
       onLoginSuccess();
@@ -120,20 +119,6 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
             {mode === 'register' && <p className="field__hint">Tối thiểu 6 ký tự.</p>}
           </div>
 
-          {mode === 'register' && (
-            <div className="field">
-              <label className="field__label" htmlFor="auth-role">Vai trò <span className="req">*</span></label>
-              <select
-                id="auth-role"
-                className="select"
-                value={role}
-                onChange={event => setRole(event.target.value)}
-              >
-                <option value="PATIENT">Bệnh nhân</option>
-                <option value="DOCTOR">Bác sĩ</option>
-              </select>
-            </div>
-          )}
 
           <button className="btn btn--primary btn--block" type="submit" disabled={loading}>
             {loading && <span className="spinner" aria-hidden="true" />}

@@ -48,7 +48,7 @@ class AppointmentPayload(BaseModel):
 
 class AppointmentEvent(BaseModel):
     event_id: UUID
-    event_type: Literal["appointment.created", "appointment.cancelled"]
+    event_type: Literal["appointment.created", "appointment.cancelled", "appointment.rescheduled"]
     occurred_at: AwareDatetime
     payload: AppointmentPayload
 
@@ -134,7 +134,11 @@ async def process_delivery(redis, sessions, stream, stream_id, fields, attempts=
         ).returning(Notification.recipient_role))).scalars().all()
 
     for role in inserted:
-        action = "Đã xác nhận" if event.event_type == "appointment.created" else "Đã hủy"
+        action = {
+            "appointment.created": "Đã xác nhận",
+            "appointment.cancelled": "Đã hủy",
+            "appointment.rescheduled": "Đã đổi lịch",
+        }[event.event_type]
         logger.info(
             "event=%s recipient=%s %s lịch khám với %s | khoa %s | %s",
             event.event_id, role, action, payload.doctor_name, payload.department_name,

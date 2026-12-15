@@ -11,6 +11,7 @@ from services.catalog.app.booking_lookup import router as booking_lookup_router
 from services.catalog.app.config import settings
 from services.catalog.app.database import engine, init_db
 from services.catalog.app.routers.catalog import router as catalog_router
+from services.catalog.app.routers.admin import router as admin_router
 from services.catalog.app.routers.questions import router as questions_router
 from services.common.errors import AppException, app_exception_handler, validation_exception_handler
 from services.common.middleware import RequestIDMiddleware
@@ -69,6 +70,7 @@ instrumentator.instrument(app, metric_namespace="catalog_service", latency_lowr_
 instrumentator.expose(app, endpoint="/metrics")
 
 app.include_router(catalog_router)
+app.include_router(admin_router)
 app.include_router(questions_router)
 app.include_router(booking_lookup_router)
 
