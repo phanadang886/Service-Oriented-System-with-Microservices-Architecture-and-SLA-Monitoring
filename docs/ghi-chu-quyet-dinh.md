@@ -33,22 +33,22 @@
 
 **Ngày:** 2026-10-11 · **Trạng thái:** đã chốt
 
-**Vấn đề:** 2 bệnh nhân cùng đặt 1 khung giờ phải chỉ 1 người thành công.
+**Vấn đề:** nhiều bệnh nhân cùng đặt 1 khung giờ; mỗi khung giờ nhận tối đa 3 lịch khám theo yêu cầu.
 
 **Đã cân nhắc:**
 
 | Cách | Ưu | Nhược |
 |---|---|---|
 | Kiểm tra `is_available` rồi insert | Dễ hiểu | Sai. 2 request cùng đọc "còn trống" rồi cùng insert |
-| `SELECT ... FOR UPDATE` | Chặn được | Khoá dòng dữ liệu, chậm khi tranh chấp nhiều, dễ viết sai thứ tự |
+| **Khoá giao dịch theo `slot_id` + đếm** | Đếm và ghi trong cùng giao dịch, đổi sức chứa ở một hằng số | Request sau chờ request trước |
 | `SERIALIZABLE` isolation | Chặn được | Tốn tài nguyên, không cần thiết |
-| **Unique partial index** | Không cần lock, database tự chặn, ai viết code cũng không bỏ qua | Phải bắt lỗi `IntegrityError` trong API |
+| Unique partial index một lịch | Database tự chặn | Không cho nhiều bệnh nhân trong cùng khung giờ; đã bỏ ở revision `0007` |
 
-**Quyết định:** unique partial index trên `appointments(slot_id) WHERE status='CONFIRMED'`.
+**Quyết định:** khoá `pg_advisory_xact_lock` theo slot, đếm lịch `CONFIRMED`, ghi khi còn chỗ. Sức chứa 3.
 
-**Lý do:** ràng buộc đặt ở tầng database là thứ chắc chắn không bị bỏ qua. Các cách khác đều phụ thuộc code viết đúng.
+**Lý do:** khoá và phép đếm nằm trong cùng giao dịch nên không có cửa sổ hai request cùng thấy một chỗ trống.
 
-**Hệ quả:** phải bắt lỗi `IntegrityError` và trả `409 SLOT_TAKEN`. Đây là hành vi đúng, không phải lỗi.
+**Hệ quả:** khi đã đủ 3 lịch, API trả `409 SLOT_FULL`. Replica còn chạy migration cũ có thể trả lỗi vi phạm `uniq_active_slot`; API ánh xạ lỗi đó sang `SLOT_FULL`.
 
 ---
 
@@ -181,12 +181,12 @@
 | Cách | Ưu | Nhược |
 |---|---|---|
 | HTML + fetch thuần | Ít code nhất | Khó mở rộng, không tách component |
-| **React + Vite** | Nhẹ, quen thuộc, đủ cho 4 màn hình | Cần học React |
+| **React + Vite** | Nhẹ, quen thuộc, đủ cho 4 màn hình ban đầu | Cần học React |
 | Next.js | Chuẩn web hiện đại | Render phía máy chủ, định tuyến phức tạp — nặng hơn thứ cần |
 
 **Quyết định:** làm giao diện bằng React + Vite, thực hiện ở tuần 2–3.
 
-**Lý do về công cụ:** 4 màn hình thì React + Vite là đủ. Next.js thêm render phía máy chủ và định tuyến phức tạp mà không dùng tới — chỉ tăng thời gian học.
+**Lý do về công cụ:** 4 màn hình ban đầu thì React + Vite là đủ. Next.js thêm render phía máy chủ và định tuyến phức tạp mà không dùng tới — chỉ tăng thời gian học.
 
 **Lý do về thứ tự — đây là điểm mấu chốt:** làm sớm ở tuần 2, **không phải để cuối**, dù đề bài không yêu cầu.
 
@@ -196,7 +196,7 @@ Nếu để cuối sẽ hỏng đúng tuần 3–4 — đó là phần đo lư�
 
 **Hệ quả:**
 - Chừa sẵn CORS và phân trang trong API ngay từ tuần 1, nếu không sau này phải sửa lại.
-- Chia 4 màn hình: người Thành làm 3 (đăng nhập, danh sách bác sĩ, đặt lịch), người Đông làm 1 (xem lịch của tôi).
+- Chia 4 màn hình ban đầu: người Thành làm 3 (đăng nhập, danh sách bác sĩ, đặt lịch), người Đông làm 1 (xem lịch của tôi). Các màn hình mở rộng sau đó nằm trong bảng ở README mục 10.2.
 - Vì là phần tự thêm nên cắt được. Thứ tự cắt: xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt rất khó.
 - Không đụng tuần 4.
 

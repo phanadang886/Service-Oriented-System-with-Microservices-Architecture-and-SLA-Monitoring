@@ -1,17 +1,17 @@
-# Hệ thống đặt lịch khám — Vi dịch vụ và giám sát SLO
+# SLO Monitoring — Hệ thống đặt lịch khám theo kiến trúc microservices
 
 > Môn: Khoa học Dịch vụ
 > Hướng: Backend / Platform
 > Nhóm: 3 người
 > Thời gian: 3–4 tuần
 
-**Tên đề tài chính thức — dùng đúng chuỗi này, không đổi:**
+**Chủ đề trong bảng yêu cầu:**
 
-> Thiết kế hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLA
+> Thiết kế hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLO
 
 **Tên tiếng Anh — dùng trong CV và khi trình bày bằng tiếng Anh:**
 
-> Designing a Service-Oriented System with Microservices Architecture and SLA Monitoring
+> Designing a Service-Oriented System with Microservices Architecture and SLO Monitoring
 
 Nghiệp vụ "đặt lịch khám" là ví dụ triển khai, chỉ dùng để minh hoạ trong phần mở đầu.
 
@@ -20,6 +20,8 @@ Nghiệp vụ "đặt lịch khám" là ví dụ triển khai, chỉ dùng để
 ## 1. Bài toán
 
 Hệ thống đặt lịch khám bệnh trực tuyến: bệnh nhân xem bác sĩ, chọn khung giờ, đặt lịch, hủy lịch. Bác sĩ xem lịch của mình. Hệ thống gửi thông báo cho cả hai bên.
+
+**Mục tiêu:** Triển khai hệ thống với tối thiểu 4 service, API Gateway, xác thực OAuth2/JWT và đóng gói bằng Docker. Định nghĩa SLO cho từng service và giám sát bằng Prometheus và Grafana. Dùng k6 hoặc Locust để xác định mức tải bắt đầu vi phạm SLO, báo cáo kết quả và đề xuất cách mở rộng.
 
 **Vì sao chọn nghiệp vụ này:** nó có bài toán tranh chấp dữ liệu thật — hai bệnh nhân cùng đặt một khung giờ — để kiểm chứng khả năng bảo đảm tính đúng đắn của hệ thống. Mấy bài toán tối ưu khác trong đề không có.
 
@@ -178,37 +180,68 @@ buckets = (0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1.0, 2.0)
 
 ### 4.7 Locust
 
-`locustfile.py` giả lập hàng trăm đến hàng nghìn người dùng, tăng dần để tìm điểm hệ thống chậm.
+`load/locustfile.py` giả lập hàng trăm đến hàng nghìn người dùng, tăng dần để tìm điểm hệ thống chậm.
+
+Chạy đúng ba đoạn của mục 7.1 bằng script, không dùng nút Start trên giao diện Locust:
+
+```powershell
+# 1. Sinh tài khoản và khung giờ mới cho lượt đo này
+.\.venv\Scripts\python.exe load/pool.py --users 200
+
+# 2. Bật Locust ở chế độ web (script điều khiển qua REST API)
+.\.venv\Scripts\python.exe -m locust -f load/locustfile.py `
+  --host http://127.0.0.1:8080 --web-port 8089 --web-host 127.0.0.1
+
+# 3. Chạy ba pha, ghi kết quả
+.\.venv\Scripts\python.exe load/run_phases.py `
+  --sample-seconds 30 --out load/.result.week3.json
+
+# 4. Đọc kết quả và đối chiếu Prometheus trên cùng cửa sổ
+.\.venv\Scripts\python.exe load/report.py load/.result.week3.json
+.\.venv\Scripts\python.exe load/prom_report.py load/.result.week3.json
+```
+
+| Biến môi trường | Mặc định | Ý nghĩa |
+|---|---|---|
+| `LOAD_BASE_USERS` | 50 | Mức tải giữ trong pha 2 |
+| `LOAD_PEAK_USERS` | 200 | Mức cuối của pha 3 |
+| `LOAD_RAMP_SECONDS` | 120 | Thời gian tăng từ 1 lên mức cơ sở |
+| `LOAD_HOLD_SECONDS` | 300 | Thời gian giữ tải (5 phút theo mục 7.1) |
+| `LOAD_RAMP2_SECONDS` | 180 | Thời gian tăng từ mức cơ sở lên mức đỉnh |
+
+`load/pool.py` tạo khung giờ trên ngày **sau ngày muộn nhất đã có**, nên mỗi lượt đo có dữ liệu ghi thật và không xoá dữ liệu demo. Mỗi người dùng ảo nhận 4 khung giờ riêng và tự huỷ sau khi đặt, nên lượt sau vẫn còn lượt ghi mới thay vì toàn `409` (lỗi mục 7.2).
+
+Locust 2.48 nhận body form-encoded ở `/swarm`, không nhận JSON: gửi JSON vẫn trả HTTP 200 kèm `"Missing or invalid user_count or spawn_rate"`. `run_phases.py` xử lý việc này.
 
 ---
 
 ## 5. Ba bài toán khó và cách giải
 
-### 5.1 Chặn đặt trùng khung giờ
+### 5.1 Giới hạn sức chứa khung giờ
 
-**Bài toán:** 2 bệnh nhân cùng bấm đặt vào khung giờ 9:00 của bác sĩ Nam.
+**Bài toán:** nhiều bệnh nhân cùng bấm đặt vào khung giờ 9:00 của bác sĩ Nam. Một khung giờ nhận **tối đa 3 lịch khám theo yêu cầu**.
 
-**Cách giải:** ràng buộc do database tự canh, không phải do code canh.
+**Cách giải:** khoá giao dịch theo từng khung giờ rồi đếm trong cùng giao dịch.
 
 ```sql
-CREATE UNIQUE INDEX uniq_active_slot ON appointments(slot_id)
-WHERE status = 'CONFIRMED';
+SELECT pg_advisory_xact_lock(hashtextextended(:slot_id, 0));
+SELECT count(*) FROM appointments
+WHERE slot_id = :slot_id AND status = 'CONFIRMED';
 ```
 
-**Đọc câu lệnh này:** trong bảng lịch hẹn, với mỗi khung giờ chỉ được có **tối đa một** dòng đang ở trạng thái `CONFIRMED`. Hai người cùng thêm thì một trong hai bị database từ chối.
+Nếu số lịch đã xác nhận đã đạt 3, Booking trả `409 SLOT_FULL`. Ngược lại thêm dòng `CONFIRMED` và ghi event trong cùng giao dịch. Khoá tự nhả khi commit hoặc rollback.
 
-**Vì sao tốt hơn `SELECT ... FOR UPDATE`:**
+**Vì sao không còn unique index một dòng:** revision `0007` bỏ `uniq_active_slot` để một khung giờ nhận tối đa 3 bệnh nhân. Đếm và ghi phải nằm trong cùng giao dịch có khoá; nếu đếm ngoài giao dịch, hai request song song cùng thấy còn chỗ.
 
-| | `FOR UPDATE` | Unique partial index |
+| | Đếm ngoài giao dịch | Đếm trong giao dịch + khoá theo slot |
 |---|---|---|
-| Có khoá dòng dữ liệu không | Có, chặn request khác cùng dòng | Không |
-| Tốc độ | Chậm hơn khi tranh chấp nhiều | Nhanh hơn |
-| Có cửa sổ thời gian mà 2 request cùng đọc trạng thái cũ không | Có, nếu viết sai thứ tự | Không, database tự chặn |
-| Ai bảo vệ | Code | Database, ai viết code mới cũng không bỏ qua |
+| Hai request cùng thấy còn chỗ | Có | Không, request sau chờ |
+| Ai bảo vệ | Code | Database |
+| Đổi sức chứa | Phải sửa nhiều nơi | Một hằng số và một câu SQL |
 
-Cách này còn dùng để **demo**: cho 50 người cùng đặt 1 slot, số booking thành công đúng bằng 1.
+Demo: 50 người cùng đặt một slot thì đúng **3 người nhận `201`**, 47 người nhận `409 SLOT_FULL`, và PostgreSQL giữ đúng 3 dòng `CONFIRMED`.
 
-Code phía API bắt lỗi `IntegrityError` rồi trả về `409 Conflict`.
+Replica đang chạy migration cũ vẫn có thể trả lỗi vi phạm `uniq_active_slot`; API ánh xạ lỗi đó sang `409 SLOT_FULL` để giao diện không nhận mã lỗi khác.
 
 ### 5.2 Xử lý event lỗi, event trùng
 
@@ -262,11 +295,13 @@ Nếu làm xong mà thấy Catalog vẫn đạt P95 < 80ms dễ dàng thì cache
 - **Lỗi 5xx**: lỗi do server (500, 502, 503). Lỗi do người dùng gửi sai (4xx) không tính.
 - **Độ mới thông báo**: từ lúc đặt lịch xong, bao lâu thì thông báo được gửi. Chỉ số này riêng cho phần xử lý nền.
 
-Dashboard Grafana gồm 4 biểu đồ:
-- Độ trễ: P50 / P90 / P95 / P99
+Dashboard Grafana gồm 6 panel:
+- Độ trễ: P50 / P90 / P95 / P99, ngưỡng riêng từng service
 - Lưu lượng: số request mỗi giây
 - Lỗi: tỷ lệ lỗi 5xx
 - Bão hòa: mức dùng CPU và RAM của từng container
+- Hàng đợi: số event đang chờ trong Redis Streams
+- Độ mới thông báo: P95 từ lúc đặt lịch tới lúc xử lý xong
 
 ---
 
@@ -305,9 +340,9 @@ Chỉ ghi số đo thật sau khi chạy, không dùng số ví dụ. Nếu GV h
 
 Nội dung báo cáo: tại mức tải nào P95 vượt ngưỡng, tỷ lệ lỗi tăng bao nhiêu, nguyên nhân ở đâu.
 
-### 7.5 Test chặn đặt trùng
+### 7.5 Test giới hạn sức chứa khung giờ
 
-Kịch bản riêng: 50 người cùng đặt 1 `slot_id`, kiểm tra số booking thành công đúng bằng 1.
+Kịch bản riêng: 50 người cùng đặt 1 `slot_id`, kiểm tra đúng 3 booking thành công, 47 `409 SLOT_FULL` và PostgreSQL giữ đúng 3 dòng `CONFIRMED`.
 
 Cách demo này chứng minh hệ thống **đúng**, không chỉ **nhanh**.
 
@@ -360,7 +395,7 @@ Xử lý tín hiệu này để ngập ngày làm xong request hiện tại rồ
 
 ### 9.5 Kiểm thử tự động
 
-`pytest` cho logic chính: đăng nhập, đặt lịch, chặn trùng.
+`pytest` cho logic chính: đăng nhập, đặt lịch, giới hạn sức chứa khung giờ.
 
 ### 9.6 Giám sát cả cổng vào
 
@@ -385,16 +420,27 @@ Phần này dành cho hướng Data Engineering. Nếu sau này chuyển hướn
 1. **CORS** — cấu hình sẵn trong FastAPI. Không có thì trình duyệt chặn gọi API. Câu trả lời khi GV hỏi "vì sao cần": đây là chính sách bảo mật của trình duyệt.
 2. **Phân trang** — `?page=1&limit=20`. API trả cả 5000 bác sĩ một lệnh thì giao diện không làm được gì.
 
-**4 màn hình:**
+**Các màn hình hiện có:**
 
-| Màn hình | Người làm |
-|---|---|
-| Đăng nhập | Thành |
-| Danh sách bác sĩ (có lọc theo khoa) | Thành |
-| Đặt lịch (chọn khung giờ, xử lý 409) | Thành |
-| Xem lịch của tôi | Đông |
+| Màn hình | Nội dung | Người làm |
+|---|---|---|
+| Trang chủ | Lối tắt đặt lịch, hỏi bác sĩ, bảng giá, lịch sắp tới | Thành |
+| Đăng nhập / Đăng ký (hộp thoại) | Đăng nhập, tạo tài khoản bệnh nhân hoặc bác sĩ | Thành |
+| Danh sách và hồ sơ bác sĩ | Lọc theo khoa, tìm theo tên, xem hồ sơ, điểm đánh giá | Thành |
+| Đặt lịch | Khám định kỳ tự xếp bác sĩ đa khoa ít lịch; khám theo yêu cầu chọn bác sĩ/khung giờ | Thành |
+| Lịch của tôi | Xem, hủy lịch, trạng thái tiếp đón, gửi đánh giá | Đông |
+| Bảng giá dịch vụ | Tra cứu 927 mục giá snapshot | Thành |
+| Hỏi tư vấn | Hộp thư bất đồng bộ, bộ phận tư vấn hoặc bác sĩ trả lời | Thành |
+| Đánh giá | Gửi điểm cho lịch đã khám, xem đánh giá công khai | Đông |
+| Cá nhân | Hồ sơ bắt buộc trước khi đặt lịch | Thành |
+| Tiếp đón | Lễ tân xem lịch theo chi nhánh, xác nhận check-in | Đông |
+| Quản trị | Hộp yêu cầu chưa/đã xử lý, tra cứu hồ sơ bệnh nhân, phân công, phản hồi, đặt/đổi/hủy lịch hộ | Thành |
 
 **Framework:** React + Vite. Không dùng Next.js — nó có phần render phía máy chủ và định tuyến phức tạp, nặng hơn thứ cần.
+
+**Thiết kế MedBooking:** [Quy ước giao diện](docs/giao-dien-medbooking.md) áp dụng cho các màn hiện tại và tính năng bổ sung.
+
+Bản web có hồ sơ bác sĩ, bảng giá dịch vụ, hộp thư hỏi đáp riêng, đánh giá lượt khám và thông tin cá nhân. Xem [kế hoạch mở rộng](docs/superpowers/plans/2026-12-14-medbooking-web.md) và [đặc tả API](docs/api-spec.md).
 
 **Nếu kẹt thời gian, cắt theo thứ tư:** xem lịch của tôi → đặt lịch → danh sách bác sĩ. Trang đăng nhập giữ lại vì không có nó thì demo qua trình duyệt bị khó.
 
@@ -411,7 +457,7 @@ Demo qua Swagger UI vẫn đủ nếu không làm giao diện — FastAPI tự s
 | **Service** | Auth + Catalog + cache Redis | Booking: đặt lịch, chặn trùng, hủy | Notification + retry + idempotent |
 | **Đo lường** | Nginx, rate limit, CORS | bucket Prometheus, chỉ số SLO, log mã định danh | prometheus.yml, Grafana, exporter |
 | **Kiểm thử** | — | Locust, tìm điểm gãy, mở rộng | pytest, test event trùng |
-| **Giao diện** | 3 màn hình: đăng nhập, danh sách bác sĩ, đặt lịch | — | 1 màn hình: xem lịch của tôi |
+| **Giao diện** | Ban đầu: đăng nhập, danh sách bác sĩ, đặt lịch; sau mở rộng trang chủ, bảng giá, hỏi bác sĩ, cá nhân, quản trị | — | Ban đầu: xem lịch của tôi; sau mở rộng đánh giá, tiếp đón |
 | **Tài liệu** | README cách chạy | đoạn kết quả + mở rộng trong báo cáo | viết phần chính của báo cáo |
 
 **Cân bằng:** cả ba người có cùng số nhóm việc chính — mỗi người một phần viết service, một phần vận hành, một phần kiểm thử. Không ai giữ cả 2 phần dễ và cả 2 phần khó.
@@ -428,7 +474,7 @@ Hai service CRUD của Thành nhẹ hơn một service tranh chấp của Panh v
 
 | Người | Khoảng giờ | Phần nặng nhất | Mức rủi ro trượt |
 |---|---|---|---|
-| Thành | ~75h | Giao diện 3 màn hình (~30h) | Trung bình. Người chưa viết React có thể mất 40h |
+| Thành | ~75h | Giao diện ban đầu 3 màn hình (~30h) | Trung bình. Người chưa viết React có thể mất 40h |
 | Panh | ~67h | Không có khối nào lớn — nhiều việc nhỏ, đều phải hiểu sâu | Thấp nhất. Không có phần nào may mắn mới xong |
 | Đông | ~60h | Grafana + viết báo cáo | Cao. Tuần 3 dễ trượt vì Prometheus và biểu đồ lạ |
 
@@ -469,6 +515,24 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 
 ---
 
+### 12.1 Mở rộng bản web sau mốc 4 tuần
+
+| Hạng mục | Tiêu chí nghiệm thu |
+|---|---|
+| Hồ sơ bác sĩ và bảng giá | Mở từ danh sách, tra cứu theo bác sĩ/chuyên khoa, dùng cùng mức phí Catalog và luồng đặt lịch. |
+| Hỏi tư vấn | Bệnh nhân gửi câu hỏi cho bộ phận tư vấn hoặc hồ sơ bác sĩ đã liên kết; người nhận trả lời trong hộp thư. |
+| Đánh giá | Bệnh nhân gửi một điểm cho mỗi lịch đủ điều kiện. Hồ sơ chỉ hiển thị điểm tổng hợp. |
+| Thông tin cá nhân | Bệnh nhân và bác sĩ phải điền đủ hồ sơ để sử dụng các tính năng tài khoản. Email đăng nhập chỉ đọc. |
+| Kiểm thử | Chạy kiểm thử quyền truy cập, migration trên PostgreSQL và luồng web trong Docker. |
+
+### 12.2 Mở rộng nghiệp vụ phòng khám
+
+Xem [kế hoạch mở rộng phòng khám](docs/superpowers/plans/2026-12-14-clinic-workflow.md). Chặng 1 mở rộng Catalog, Auth và Booking để quản lý chi nhánh và tiếp đón. Đích kiến trúc gồm bảy service: Auth, Catalog, Booking, Notification, Billing, Clinical và Laboratory. Billing, Clinical và Laboratory thuộc các chặng sau. Thanh toán QR và đối soát giao dịch ngân hàng nằm trong hướng phát triển, chưa triển khai ở bản này.
+
+Sau khi đăng ký hoặc đăng nhập, bệnh nhân và bác sĩ thiếu dữ liệu phải hoàn tất **Cá nhân**. Auth quản lý hồ sơ trong `auth_db`; người dùng sửa hồ sơ của mình, còn email đăng nhập chỉ đọc. Lễ tân và quản trị không phải điền hồ sơ mở rộng. Xem [kế hoạch hồ sơ](docs/superpowers/plans/2026-12-14-profile-onboarding.md). Dùng dữ liệu hư cấu khi chạy demo.
+
+Sau khi cập nhật stack demo local, chạy `python scripts/seed_demo_receptionist.py` để tạo tài khoản lễ tân cho **Chi nhánh chính**. Tạo tài khoản quản trị demo bằng `python scripts/seed_demo_admin.py --gateway-port 8080 --postgres-port 5432`; thông tin đăng nhập nằm trong `.pytest_cache/medbooking-admin-8080.json`. Thông tin đăng nhập nằm trong `.pytest_cache/medbooking-reception-8080.json`. Đặt lịch mới cho ngày hiện tại, đăng nhập bằng tài khoản lễ tân và mở **Tiếp đón**. Lịch tạo trước chặng này chưa có chi nhánh nên không xuất hiện trong danh sách tiếp đón.
+
 ## 13. Rủi ro
 
 | Rủi ro | Cách xử lý |
@@ -490,7 +554,7 @@ Nếu 3 người đều đã quen Docker và Linux thì rút còn 3 tuần. Nế
 
 > Hệ thống đặt lịch khám trực tuyến — kiến trúc vi dịch vụ và giám sát SLO
 
-*Dự án môn Khoa học Dịch vụ — yêu cầu: thiết kế và triển khai hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLA.*
+*Dự án môn Khoa học Dịch vụ — yêu cầu: thiết kế và triển khai hệ thống dịch vụ theo kiến trúc microservices kèm giám sát SLO.*
 
 **Công nghệ**
 
@@ -519,6 +583,145 @@ Dự án thuộc hướng **Backend / Platform**. Nếu muốn hướng Data Eng
 | `docs/api-spec.md` | Đặc tả endpoint từng service — đọc trước khi code |
 | `docs/architecture.md` | Sơ đồ kiến trúc chi tiết + quyết định thiết kế |
 | `docs/ghi-chu-quyet-dinh.md` | 11 quyết định kỹ thuật và lý do |
+| [`docs/bao-cao-du-an.md`](docs/bao-cao-du-an.md) | Báo cáo chung: kiến trúc, quyết định kỹ thuật, số liệu thực nghiệm và SLO |
+| [`docs/ket-qua-kiem-thu.md`](docs/ket-qua-kiem-thu.md) | Kết quả chạy thật, cách tái hiện và dữ liệu cần thu để viết báo cáo |
 | `AGENT.md` | Context dự án cho AI hỗ trợ |
 
-> Chưa có mã nguồn. Phần hướng dẫn cài đặt và cấu trúc thư mục sẽ viết sau khi có code — xem `HUONG-DAN-NEWBIE.docx` phụ lục C mục C.4.
+## 16. Hướng dẫn cài đặt và khởi chạy hệ thống (1 câu lệnh)
+
+> Mục này do **Thành** phụ trách theo phân công, giúp GV hoặc thành viên mới clone dự án về là có thể chạy thử ngay.
+
+### 16.1 Yêu cầu môi trường
+* **Hệ điều hành**: Windows 10/11, Linux, hoặc macOS.
+* **Docker Desktop**: Phiên bản mới nhất (đã bật WSL 2 backend trên Windows).
+* **Lưu ý ổ đĩa**: Dung lượng trống tối thiểu 5 GB. Trên Windows, **bắt buộc trỏ Disk image location của Docker Desktop sang ổ D** (ví dụ `D:\DockerData`) để tránh làm tràn ổ C hệ thống.
+
+---
+
+### 16.2 Khởi động toàn bộ hệ thống bằng 1 câu lệnh
+
+**Bước 1**: Tạo file cấu hình từ mẫu:
+```bash
+cp .env.example .env
+# Trên PowerShell Windows:
+Copy-Item .env.example .env
+```
+
+Thay các giá trị `<change your secret>` trong `.env` trước khi chạy. Dùng khóa JWT ngẫu nhiên ít nhất 32 byte và mật khẩu riêng cho PostgreSQL, Grafana. Dùng ký tự an toàn cho URL trong mật khẩu PostgreSQL vì Compose nhúng mật khẩu vào chuỗi kết nối.
+
+**Bước 2**: Khởi động toàn bộ hệ sinh thái (4 microservices, Postgres, Redis, Nginx, Prometheus, Grafana):
+```bash
+docker compose up --build -d --wait
+```
+
+**Bước 3**: Kiểm tra trạng thái các container:
+```bash
+docker compose ps
+```
+Các container có health check phải báo `healthy`; Nginx exporter chỉ cần báo `Up`. Sau đó nạp dữ liệu mẫu theo mục 16.4 và thử luồng nghiệp vụ qua giao diện hoặc gateway.
+
+---
+
+### 16.3 Danh sách đường dẫn truy cập nhanh
+
+| Thành phần | Địa chỉ truy cập | Ghi chú |
+|---|---|---|
+| **MedBooking** | `http://localhost:3001` | Giao diện đặt lịch, gọi API qua gateway |
+| **API Gateway (Nginx)** | `http://localhost:8080/health` | Định tuyến các API `/api/*`; xem [đặc tả API](docs/api-spec.md) |
+| **Prometheus** | `http://localhost:9090` | Dashboard giám sát số liệu và target scrape |
+| **Grafana** | `http://localhost:3000` | Dashboard `clinic-sla`; tài khoản `admin`, mật khẩu theo `GRAFANA_ADMIN_PASSWORD` khi khởi tạo volume |
+
+Compose không công bố cổng `8001`–`8004` của từng service. Gọi API qua cổng `8080`.
+
+---
+
+### 16.4 Nạp dữ liệu mẫu (seed)
+
+Danh mục khoa và bác sĩ lấy từ nguồn công khai (xem `data/SOURCES.md`).
+Giá khám, khung giờ và tài khoản thử là dữ liệu **mô phỏng**.
+
+Chạy từ thư mục gốc sau khi PostgreSQL khởi động và migration của Auth, Catalog, Booking đã chạy.
+Cài `pip install -r requirements-dev.txt` vào môi trường Python dùng để chạy script.
+Nếu seed báo `ConnectionTimeout` ở `localhost:5432`, kiểm tra `docker compose ps postgres` và cổng công bố trước khi chạy lại. Xem [nhật ký kiểm thử](docs/ket-qua-kiem-thu.md#lỗi-gặp-khi-chạy-seed) để đối chiếu nguyên nhân và cách tái hiện.
+
+**Chỉ dùng `--reset` trên DB thử nghiệm.** Cờ này xoá dữ liệu trong `users`, `departments`, `doctors`, `time_slots`, `appointments` và `booking_outbox` nếu bảng tồn tại. Cờ này không xoá sự kiện đã được đưa vào Redis Streams.
+
+```bash
+# Lần đầu hoặc nạp bổ sung; mô tả khoa được đồng bộ từ CSV
+python scripts/seed.py
+
+# Xoá dữ liệu cũ rồi nạp lại — chỉ dùng trên DB thử nghiệm
+python scripts/seed.py --reset
+
+# Kiểm chứng dòng 9: chạy thêm lượt thứ hai, không reset
+python scripts/seed.py --check-idempotent
+```
+
+Kết quả mong đợi trên DB trống hoặc sau `--reset`:
+
+| Bảng | Số dòng |
+|---|---|
+| `departments` | 8 |
+| `doctors` | 60 |
+| `time_slots` | 7200 (60 bác sĩ × 10 ngày × 12 khung) |
+| `users` | 12 (1 ADMIN, 1 DOCTOR, 10 PATIENT) |
+| `appointments` | 20 |
+
+Script xoá cache `catalog:*` sau khi nạp để giao diện thấy dữ liệu mới.
+Lần nạp đầu và `--reset` tạo khung giờ cho 10 ngày làm việc kế tiếp (khoảng 2 tuần).
+Khi nạp lại không reset, script dùng ngày khung giờ sớm nhất đã có của các bác sĩ trong CSV làm mốc.
+Khi khung giờ demo đã qua, dùng `python scripts/seed.py --start-date YYYY-MM-DD` trên DB demo để nạp đợt mới. Chọn ngày trong tương lai. Lệnh bổ sung khung giờ và lịch hẹn mẫu, giữ dữ liệu đã có.
+`--check-idempotent` dùng cùng lịch khung giờ cho hai lượt, so sánh số dòng rồi hoàn tác lượt kiểm tra.
+Khi số dòng không đổi, script in `DAT: luot 2 khong doi so ban ghi.`
+Nếu số dòng thay đổi, script in bảng bị ảnh hưởng và trả mã lỗi `1`.
+Khi đo tải, dùng `load/pool.py` để tạo bộ dữ liệu riêng cho từng lượt thay vì reset dữ liệu demo.
+
+Ba DB lưu bằng ba giao dịch riêng. Nếu có lỗi lúc commit, script báo DB nào đã lưu thành công. Kiểm tra lại dữ liệu trước khi chạy tiếp.
+
+---
+
+### 16.5 Hướng dẫn kiểm tra nhanh luồng Auth & Catalog
+
+#### 1. Đăng ký và Đăng nhập (Auth Service)
+* **Đăng ký tài khoản bệnh nhân**:
+  * Gửi `POST /api/auth/register` với body:
+    ```json
+    {
+      "email": "benhnhan@example.com",
+      "password": "matkhau123",
+      "full_name": "Nguyễn Văn Nam",
+      "role": "PATIENT"
+    }
+    ```
+  * Nhận kết quả `201 Created` kèm thông tin người dùng (mật khẩu đã được mã hóa bcrypt an toàn).
+* **Đăng nhập lấy JWT Token**:
+  * Gửi `POST /api/auth/login` với email và password vừa tạo.
+  * Nhận token `access_token` có hiệu lực trong 3600 giây (1 giờ).
+  * Gửi header `Authorization: Bearer <token>` khi gọi các API yêu cầu xác thực.
+* **Hoàn tất hồ sơ trước khi đặt lịch**: trên web, điền đủ mục **Cá nhân**. Nếu gọi API, gửi `PUT /api/auth/me/profile` theo [đặc tả hồ sơ](docs/api-spec.md#get-put-apiauthmeprofile) rồi dùng `session.access_token` trong phản hồi. Token chưa hoàn tất hồ sơ nhận `403 PROFILE_INCOMPLETE` khi gọi API đặt lịch.
+
+#### 2. Xem danh mục và tìm kiếm (Catalog Service)
+* **Lấy danh sách khoa**: Gọi `GET /api/catalog/departments?page=1&limit=20`.
+* **Lấy danh sách bác sĩ & lọc theo khoa**: Gọi `GET /api/catalog/doctors?department_id=<id_khoa>&page=1&limit=20`.
+* **Tìm kiếm bác sĩ theo tên**: Gọi `GET /api/catalog/doctors?q=Minh`.
+* **Xem khung giờ khám còn trống**: Gọi `GET /api/catalog/doctors/{id}/slots`.
+
+Trên stack thử đã nạp dữ liệu, chạy `python scripts/check_booking.py --gateway http://localhost:18080` để kiểm tra đặt, hủy, đặt lại và bản ghi thông báo. Dùng địa chỉ gateway của stack thử vì lệnh tạo tài khoản và lịch hẹn.
+
+Mục **Hỏi tư vấn** nhận câu hỏi cho bộ phận tư vấn hoặc hồ sơ có `user_id` liên kết với tài khoản `DOCTOR`. Để demo, dùng hồ sơ và tài khoản thử nghiệm, không dùng danh tính bác sĩ thật. Xem [cách chuẩn bị tài khoản trả lời](docs/giao-dien-medbooking.md#dữ-liệu-demo-hỏi-bác-sĩ).
+
+---
+
+### 16.6 Các lỗi thường gặp và cách khắc phục
+
+1. **Lỗi `docker : The term 'docker' is not recognized`**:
+   * *Nguyên nhân*: Chưa bật hoặc chưa cài Docker Desktop.
+   * *Khắc phục*: Cài Docker Desktop, bật ứng dụng cho đến khi góc trái hiện `Engine running`.
+2. **Lỗi `permission denied while trying to connect to docker_engine`**:
+   * *Nguyên nhân*: Docker Desktop chưa mở hoặc Windows chưa cập nhật quyền người dùng.
+   * *Khắc phục*: Mở ứng dụng Docker Desktop, hoặc restart máy tính một lần nếu mới cài đặt.
+3. **Lỗi cổng `8080` đã được dùng**:
+   * *Khắc phục*: Đổi `GATEWAY_PORT` trong `.env` rồi chạy lại Compose. Dùng cổng mới khi gọi trực tiếp gateway.
+4. **Cách dừng và dọn dẹp hệ thống**:
+   * Dừng tạm thời (giữ dữ liệu DB): `docker compose down`
+   * Chỉ trên project thử nghiệm: `docker compose down -v` xóa volume PostgreSQL, Redis, Prometheus và Grafana của project đó.
