@@ -88,9 +88,20 @@ async def run(args: argparse.Namespace) -> int:
     if len(users) < args.users:
         print(f"pool has {len(users)} users, need {args.users}", file=sys.stderr)
         return 2
-    doctor_id = users[0]["doctor_id"]
-    candidates = [slot for user in users for slot in user["slots"]]
-    slot_id = await asyncio.to_thread(pick_free_slot, args.db_port, candidates)
+    doctor_id = None
+    slot_id = None
+    # Select one doctor that still has a free candidate after earlier tests.
+    # Every request below uses that doctor's slot; mixing slots from other
+    # doctors with one doctor would turn this into a SLOT_NOT_FOUND test.
+    for user in users:
+        try:
+            slot_id = await asyncio.to_thread(pick_free_slot, args.db_port, list(user["slots"]))
+            doctor_id = user["doctor_id"]
+            break
+        except RuntimeError:
+            continue
+    if not slot_id or not doctor_id:
+        raise RuntimeError("every candidate slot is already at capacity")
 
     async with httpx.AsyncClient(base_url=args.gateway, timeout=args.timeout) as http:
         headers = await login_all(http, users)
@@ -105,7 +116,16 @@ async def run(args: argparse.Namespace) -> int:
                 )
             except httpx.HTTPError as error:
                 return 0, type(error).__name__
-            return reply.status_code, reply.json().get("code") if reply.content else None
+            if not reply.content:
+                return reply.status_code, None
+            try:
+                payload = reply.json()
+            except ValueError:
+                # Gateways may return an HTML/plain-text 502/503. Keep it in
+                # the result so the contention check reports the real failure
+                # instead of crashing while parsing the body.
+                return reply.status_code, f"non_json:{reply.text[:80]}"
+            return reply.status_code, payload.get("code") if isinstance(payload, dict) else None
 
         replies = await asyncio.gather(*(book(index, auth) for index, auth in enumerate(headers)))
 
@@ -116,6 +136,8 @@ async def run(args: argparse.Namespace) -> int:
         "slot_id": slot_id, "doctor_id": doctor_id, "users": args.users,
         "accepted": sum(1 for status, _ in replies if status == 201),
         "rejected": sum(1 for status, _ in replies if status == 409),
+        "status_counts": {str(status): sum(1 for value, _ in replies if value == status) for status in sorted({value for value, _ in replies})},
+        "response_codes": {str(code): sum(1 for _, value in replies if value == code) for code in sorted({value for _, value in replies if value})},
         "confirmed_rows": confirmed, "pass": ok, "message": message,
     }, indent=2))
     return 0 if ok else 1

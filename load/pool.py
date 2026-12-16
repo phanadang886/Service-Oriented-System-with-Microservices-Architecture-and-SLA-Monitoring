@@ -63,26 +63,40 @@ def slots_needed_per_doctor(total_users: int, doctor_count: int) -> int:
 
 
 def fresh_dates(conn: psycopg.Connection, doctor_ids: list[str], days: int) -> list[date]:
-    """Dates after every slot already stored, so a rerun never reuses a day."""
-    with conn.cursor() as cur:
-        cur.execute(
-            "SELECT max(start_time) FROM time_slots WHERE doctor_id = ANY(%s)",
-            (doctor_ids,),
-        )
-        latest = cur.fetchone()[0]
-    start = (latest.astimezone(timezone.utc).date() if latest else date.today()) + timedelta(days=1)
-    while start.weekday() >= 5:
-        start += timedelta(days=1)
+    """Return weekdays inside the Booking API's fourteen-day acceptance window.
+
+    The old runner started after the latest row in ``time_slots``.  That made
+    a rerun drift past the API's 14-day guard and turn every write into
+    ``SLOT_OUT_OF_RANGE``.  A load pool is disposable, so reusing unoccupied
+    slots inside the window is more useful than inventing invalid dates.
+    """
+    today = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=7))).date()
+    window_end = today + timedelta(days=14)
+    # Do not use today's early-morning slots: by the time a run starts they
+    # may already be in the past even though the date itself is in range.
+    start = today + timedelta(days=1)
     dates: list[date] = []
-    while len(dates) < days:
+    while start <= window_end and len(dates) < days:
         if start.weekday() < 5:
             dates.append(start)
         start += timedelta(days=1)
+    if len(dates) < days:
+        raise RuntimeError(
+            f"only {len(dates)} weekdays remain in the 14-day Booking window; "
+            f"requested {days}"
+        )
     return dates
 
 
-def create_slots(conn: psycopg.Connection, doctor_ids: list[str], days: list[date], per_doctor: int) -> dict[str, list[str]]:
+def create_slots(
+    conn: psycopg.Connection,
+    doctor_ids: list[str],
+    days: list[date],
+    per_doctor: int,
+    blocked: set[str] | None = None,
+) -> dict[str, list[str]]:
     """Insert weekday slots and return ``{doctor_id: [slot_id, ...]}``."""
+    blocked = blocked or set()
     created: dict[str, list[str]] = {}
     with conn.cursor() as cur:
         for doctor_id in doctor_ids:
@@ -94,6 +108,16 @@ def create_slots(conn: psycopg.Connection, doctor_ids: list[str], days: list[dat
                     begin = datetime.combine(day, start, tzinfo=timezone.utc)
                     end = begin + timedelta(minutes=30)
                     cur.execute(
+                        "SELECT id, is_available FROM time_slots "
+                        "WHERE doctor_id = %s AND start_time = %s",
+                        (doctor_id, begin),
+                    )
+                    existing = cur.fetchone()
+                    if existing:
+                        if existing[1] and str(existing[0]) not in blocked:
+                            ids.append(str(existing[0]))
+                        continue
+                    cur.execute(
                         """
                         INSERT INTO time_slots (id, doctor_id, start_time, end_time, is_available, created_at)
                         VALUES (gen_random_uuid(), %s, %s, %s, TRUE, now())
@@ -101,9 +125,14 @@ def create_slots(conn: psycopg.Connection, doctor_ids: list[str], days: list[dat
                         """,
                         (doctor_id, begin, end),
                     )
-                    ids.append(cur.fetchone()[0])
+                    ids.append(str(cur.fetchone()[0]))
                 if len(ids) >= per_doctor:
                     break
+            if len(ids) < per_doctor:
+                raise RuntimeError(
+                    f"doctor {doctor_id} has only {len(ids)} free slots in the 14-day window; "
+                    f"need {per_doctor}"
+                )
             created[doctor_id] = ids
     return created
 
@@ -160,15 +189,21 @@ def ensure_users(base_url: str, count: int, prefix: str) -> list[dict]:
 
 def build(base_url: str, users: int, prefix: str) -> dict:
     password = os.environ["POSTGRES_PASSWORD"]
+    host = os.getenv("POSTGRES_HOST_OVERRIDE", "127.0.0.1")
     port = os.getenv("POSTGRES_PORT", "5432").split(":")[-1]
-    url = f"postgresql://app:{password}@127.0.0.1:{port}/catalog_db"
-    with psycopg.connect(url) as conn:
+    catalog_url = f"postgresql://app:{password}@{host}:{port}/catalog_db"
+    booking_url = f"postgresql://app:{password}@{host}:{port}/booking_db"
+    with psycopg.connect(booking_url) as booking_conn:
+        with booking_conn.cursor() as cur:
+            cur.execute("SELECT slot_id FROM appointments WHERE status = 'CONFIRMED'")
+            blocked = {str(row[0]) for row in cur.fetchall()}
+    with psycopg.connect(catalog_url) as conn:
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM doctors WHERE is_active ORDER BY id LIMIT %s", (DOCTOR_COUNT,))
             doctor_ids = [row[0] for row in cur.fetchall()]
         per_doctor = slots_needed_per_doctor(users, len(doctor_ids))
-        days = fresh_dates(conn, doctor_ids, -(-per_doctor // len(SLOT_TIMES)) + 1)
-        pool = create_slots(conn, doctor_ids, days, per_doctor)
+        days = fresh_dates(conn, doctor_ids, -(-per_doctor // len(SLOT_TIMES)))
+        pool = create_slots(conn, doctor_ids, days, per_doctor, blocked=blocked)
         conn.commit()
 
     accounts = ensure_users(base_url, users, prefix)
