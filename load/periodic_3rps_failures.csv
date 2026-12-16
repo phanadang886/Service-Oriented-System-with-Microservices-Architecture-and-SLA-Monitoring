@@ -1,0 +1,2 @@
+Method,Name,Error,Occurrences,First Seen,Last Seen
+POST,/api/booking/periodic/appointments,HTTPError('503 Server Error: Service Unavailable for url: /api/booking/periodic/appointments'),1,2026-12-16T03:51:08Z,2026-12-16T03:51:08Z
