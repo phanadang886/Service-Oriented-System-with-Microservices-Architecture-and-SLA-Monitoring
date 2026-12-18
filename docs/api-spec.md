@@ -151,15 +151,29 @@ Thay đổi tên hiển thị của tài khoản đang đăng nhập: `{ "full_n
 - Trả `200` với `{profile, session}`. `session` có cùng cấu trúc với đăng nhập: JWT mới giữ thời hạn cũ và mang `profile_complete: true`. JWT không chứa các trường hồ sơ mới. `GET /me` và đăng nhập cũng trả trạng thái hoàn tất nhưng không trả các trường riêng tư mới.
 - Lịch cá nhân, đặt/hủy lịch, lịch bác sĩ, đánh giá, hỏi đáp và thông báo cá nhân trả `403 PROFILE_INCOMPLETE` nếu JWT bệnh nhân hoặc bác sĩ chưa có `profile_complete: true`. API công khai vẫn đọc được. Lễ tân và quản trị dùng hồ sơ tài khoản đã được cấp, không bị chặn bởi bước này.
 
+### Mô hình vai trò nhân viên
+
+`RECEPTIONIST` là vai trò lễ tân thay cho nhóm thao tác quản trị nghiệp vụ trước đây: tiếp nhận, tra cứu bệnh nhân, xem yêu cầu khám thông thường, phân công bác sĩ, xử lý câu hỏi và thực hiện đặt/hủy lịch hộ trong phạm vi chi nhánh khi phù hợp. `ADMIN` kế thừa toàn bộ quyền nghiệp vụ của lễ tân và có thêm quyền quản trị dữ liệu toàn hệ thống.
+
+Các quyền chỉ dành cho `ADMIN` gồm tạo/vô hiệu hóa bệnh nhân, thêm/vô hiệu hóa hồ sơ bác sĩ, tạo tài khoản lễ tân và xem nhật ký hoạt động. Vô hiệu hóa là thao tác mềm (`is_active=false`) để giữ lịch sử khám, thông báo và audit; tài khoản/hồ sơ bị vô hiệu hóa không xuất hiện trong danh sách công khai và không đăng nhập được.
+
 ### GET `/api/auth/admin/patients`
 
-Chỉ `ADMIN`. Tìm tài khoản bệnh nhân theo `q` (khớp một phần họ tên, email, điện thoại, giới tính, tỉnh/thành, phường/xã, địa chỉ hoặc ngày sinh), phân trang `page`, `limit` (tối đa 100). Trả `{items, total, page, limit}`; mỗi mục có `id`, `email`, `full_name`. Dùng cho màn đặt và hủy lịch hộ.
+`ADMIN` và `RECEPTIONIST` được tra cứu tài khoản bệnh nhân theo `q` (khớp một phần họ tên, email, điện thoại, giới tính, tỉnh/thành, phường/xã, địa chỉ hoặc ngày sinh), phân trang `page`, `limit` (tối đa 100). Trả `{items, total, page, limit}`; mỗi mục có `id`, `email`, `full_name`. Dùng cho màn đặt và hủy lịch hộ.
 
 `GET /api/auth/admin/patients/{patient_id}` trả hồ sơ đầy đủ các trường đã lưu: họ tên, email, ngày sinh, điện thoại, giới tính, tỉnh/thành, phường/xã, địa chỉ. Chỉ tài khoản `PATIENT`; sai mã trả `404 PATIENT_NOT_FOUND`.
+
+### POST, DELETE `/api/auth/admin/patients`
+
+Chỉ `ADMIN`. `POST /api/auth/admin/patients` nhận `email`, `password`, `full_name` để tạo tài khoản bệnh nhân và ghi audit `CREATE_PATIENT`. `DELETE /api/auth/admin/patients/{patient_id}` vô hiệu hóa mềm tài khoản, ghi `DEACTIVATE_PATIENT` và trả `{id, active:false}`. Email trùng trả `409 EMAIL_EXISTS`.
 
 ### POST `/api/auth/receptionists`
 
 Chỉ `ADMIN` được cấp tài khoản `RECEPTIONIST` bằng `email`, `password`, `full_name` và `branch_id` (UUID chi nhánh). Auth xác minh chi nhánh qua Catalog. Trả `201` với hồ sơ tài khoản, `404 BRANCH_NOT_FOUND` nếu chi nhánh không tồn tại, `409 EMAIL_EXISTS` nếu trùng email hoặc `503 DEPENDENCY_UNAVAILABLE` nếu không xác minh được. Đăng ký công khai không cấp vai trò lễ tân. Đăng nhập và `/me` trả `branch_id` của lễ tân; các vai trò khác nhận `null`.
+
+### GET `/api/auth/admin/audit-logs`
+
+Chỉ `ADMIN`. Trả nhật ký thao tác phân trang theo thời gian mới nhất, gồm `actor_id`, `actor_role`, `action`, `target_type`, `target_id`, `details` và `created_at`. Nhật ký được ghi khi tạo/vô hiệu hóa bệnh nhân, thêm/vô hiệu hóa bác sĩ, tạo tài khoản lễ tân và các thao tác quản trị liên dịch vụ.
 
 ---
 
@@ -243,6 +257,8 @@ Trả các khung giờ công bố, kèm `branch` (`id`, `name`, `address`). Dùn
 
 ### POST `/api/catalog/doctors` (chỉ ADMIN)
 
+Chỉ `ADMIN`. Tạo hồ sơ bác sĩ mới; hồ sơ được đưa vào danh sách hoạt động ngay sau khi tạo. `DELETE /api/catalog/admin/doctors/{doctor_id}` cũng chỉ dành cho `ADMIN` và vô hiệu hóa mềm hồ sơ, ghi audit `DEACTIVATE_DOCTOR`.
+
 ```json
 {
   "full_name": "BS. Lê Thị Hồng",
@@ -266,14 +282,18 @@ Có thể truyền `branch_id`; nếu bỏ qua, slot thuộc **Chi nhánh chính
 
 ### GET, POST `/api/catalog/questions`
 
+`RECEPTIONIST` có cùng quyền hộp thư bệnh viện với `ADMIN` để tiếp nhận, đọc và phản hồi bất đồng bộ; `ADMIN` vẫn có quyền quản trị toàn hệ thống.
+
 Phản hồi hộp thư có `Cache-Control: no-store` và không chứa ID tài khoản người gửi hoặc người nhận.
 
-- `GET` dùng JWT `PATIENT`, `DOCTOR` hoặc `ADMIN`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Quản trị viên xem hộp thư bệnh viện để tiếp nhận và phản hồi sau. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `status` (`PENDING` hoặc `ANSWERED`), `created_at`, `answered_at` (hoặc `null`).
+- `GET` dùng JWT `PATIENT`, `DOCTOR`, `ADMIN` hoặc `RECEPTIONIST`; trả `{items, total, page, limit}` (mặc định trang 1, 20 mục; tối đa 100 mục). Bệnh nhân chỉ đọc câu của mình. Bác sĩ chỉ đọc câu gửi tới tài khoản đang liên kết với hồ sơ. Lễ tân và quản trị viên xem hộp thư bệnh viện để tiếp nhận và phản hồi sau. Mỗi mục có `id`, `doctor_id`, `doctor_name`, `question`, `answer` (hoặc `null`), `status` (`PENDING` hoặc `ANSWERED`), `created_at`, `answered_at` (hoặc `null`).
 - `POST` chỉ dành cho `PATIENT`: `{ "id": "uuid", "doctor_id": "uuid hoặc null", "question": "Cần chuẩn bị gì trước buổi khám?" }`. `doctor_id` có thể bỏ qua/để `null` để gửi thẳng vào hộp thư bệnh viện; nếu chỉ định bác sĩ thì hồ sơ đó phải đang mở hộp thư hỏi đáp. Đây là thao tác tiếp nhận bất đồng bộ: API lưu câu hỏi và trả về trạng thái `PENDING`; bệnh viện/bác sĩ phản hồi sau qua hộp thư. `id` do web tạo cho lần gửi; câu hỏi sau khi cắt khoảng trắng phải dài 5–1.000 ký tự. Lần đầu trả `201`, gửi lại cùng ID và nội dung trả `200`. Đổi nội dung hoặc dùng ID đã thuộc lượt gửi khác trả `409 QUESTION_ID_REUSED`. Hồ sơ không tồn tại trả `404`; hồ sơ chưa liên kết trả `409 QUESTIONS_UNAVAILABLE`.
 
 ### GET `/api/catalog/admin/questions`, PUT `/api/catalog/admin/questions/{question_id}/resolve`
 
-Chỉ `ADMIN`. `GET` trả mọi câu hỏi (không giới hạn người nhận), lọc `q` theo tên người gửi hoặc nội dung, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang. Mỗi mục có `patient_id`, `patient_name`, `resolved_at`.
+Các endpoint này dành cho `ADMIN` và `RECEPTIONIST`; lễ tân có thể tiếp nhận, phản hồi và đánh dấu xử lý câu hỏi.
+
+`ADMIN` và `RECEPTIONIST`. `GET` trả mọi câu hỏi (không giới hạn người nhận), lọc `q` theo tên người gửi hoặc nội dung, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang. Mỗi mục có `patient_id`, `patient_name`, `resolved_at`.
 
 `PUT .../resolve` nhận `{ "resolved": true }` để chuyển sang **Đã xử lý**, `false` để mở lại. Trả câu hỏi đã cập nhật.
 
@@ -281,7 +301,7 @@ Chỉ `ADMIN`. `GET` trả mọi câu hỏi (không giới hạn người nhận
 
 ### PUT `/api/catalog/questions/{question_id}/answer`
 
-`DOCTOR` được liên kết với hồ sơ nhận câu hỏi hoặc `ADMIN` của bệnh viện có thể trả lời. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật và chuyển trạng thái sang `ANSWERED`; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
+`DOCTOR` được liên kết với hồ sơ nhận câu hỏi, hoặc `ADMIN`/`RECEPTIONIST` của bệnh viện có thể trả lời. Body `{ "answer": "Mang mã lịch hẹn." }`, dài 2–1.000 ký tự sau khi bỏ khoảng trắng đầu/cuối. Trả `200` với mục đã cập nhật và chuyển trạng thái sang `ANSWERED`; gửi lại cùng nội dung trả cùng kết quả. Câu hỏi không thuộc bác sĩ này trả `404 QUESTION_NOT_FOUND`. Đổi câu đã trả lời trả `409 QUESTION_ALREADY_ANSWERED`.
 
 ### POST, GET `/api/catalog/patient-requests`
 
@@ -289,7 +309,9 @@ Chỉ `ADMIN`. `GET` trả mọi câu hỏi (không giới hạn người nhận
 
 ### GET `/api/catalog/admin/requests`, PUT `/api/catalog/admin/requests/{request_id}/assign`
 
-Chỉ `ADMIN` của bệnh viện. `GET` trả toàn bộ yêu cầu `NORMAL`, lọc `status=PENDING` hoặc `status=ASSIGNED`, `q` theo tên bệnh nhân, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang.
+Các endpoint này dành cho `ADMIN` và `RECEPTIONIST`. Lễ tân xử lý hàng đợi yêu cầu khám; `ADMIN` có thêm quyền quản lý dữ liệu và không bị giới hạn chi nhánh ở các màn tiếp đón.
+
+`ADMIN` và `RECEPTIONIST` của bệnh viện. `GET` trả toàn bộ yêu cầu `NORMAL`, lọc `status=PENDING` hoặc `status=ASSIGNED`, `q` theo tên bệnh nhân, `date_from`/`date_to` theo ngày gửi (UTC+7), `resolved=true|false`, phân trang.
 
 `PUT /api/catalog/admin/requests/{request_id}/resolve` nhận `{ "resolved": true }` để chuyển yêu cầu sang **Đã xử lý**, hoặc `false` để mở lại. Phản hồi có `resolved_at`, `resolved_by`. `PUT` nhận `{ "doctor_id": "uuid" }`, gán bác sĩ đang hoạt động và chuyển trạng thái sang `ASSIGNED`; bác sĩ hoặc yêu cầu không tồn tại trả `404`. Mỗi mục gồm người bệnh, triệu chứng, khoa, ngày mong muốn, bác sĩ được gán, trạng thái và mốc thời gian.
 
@@ -366,11 +388,13 @@ Lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Lịch có thông tin c
 
 ### GET `/api/booking/reception/appointments`
 
-Chỉ `RECEPTIONIST`. Chi nhánh lấy từ Auth theo tài khoản đang đăng nhập. Trả lịch đã xác nhận trong ngày theo UTC+7, phân trang; lọc `status=EXPECTED` hoặc `status=CHECKED_IN`. Mỗi mục có mã lịch, mã chi nhánh, giờ hẹn, giờ tiếp đón, tên bác sĩ và tên bệnh nhân nếu có. Không trả email hoặc ghi chú khám. Lịch cũ chưa gắn chi nhánh không xuất hiện.
+`RECEPTIONIST` chỉ thấy lịch thuộc chi nhánh được cấp; `ADMIN` dùng cùng màn hình nhưng xem được mọi chi nhánh.
+
+`RECEPTIONIST` và `ADMIN`. Với lễ tân, chi nhánh lấy từ Auth theo tài khoản đang đăng nhập; ADMIN xem mọi chi nhánh. Trả lịch đã xác nhận trong ngày theo UTC+7, phân trang; lọc `status=EXPECTED` hoặc `status=CHECKED_IN`. Mỗi mục có mã lịch, mã chi nhánh, giờ hẹn, giờ tiếp đón, tên bác sĩ và tên bệnh nhân nếu có. Không trả email hoặc ghi chú khám. Lịch cũ chưa gắn chi nhánh không xuất hiện.
 
 ### PUT `/api/booking/reception/appointments/{appointment_id}/check-in`
 
-Chỉ `RECEPTIONIST` đúng chi nhánh. Nhận lịch `CONFIRMED` vào ngày khám theo UTC+7. Trả `200` với mục lịch và `checked_in_at`; gửi lại trả cùng thời điểm, kể cả đã qua ngày. Sai chi nhánh trả `404`; lịch chưa đủ điều kiện trả `409 CHECK_IN_NOT_ELIGIBLE`. Check-in giữ trạng thái `CONFIRMED` và không giải phóng suất.
+`RECEPTIONIST` đúng chi nhánh hoặc `ADMIN`. Nhận lịch `CONFIRMED` vào ngày khám theo UTC+7. Trả `200` với mục lịch và `checked_in_at`; gửi lại trả cùng thời điểm, kể cả đã qua ngày. Sai chi nhánh trả `404`; lịch chưa đủ điều kiện trả `409 CHECK_IN_NOT_ELIGIBLE`. Check-in giữ trạng thái `CONFIRMED` và không giải phóng suất.
 
 ### GET `/api/booking/doctors/{doctor_id}/schedule`
 
@@ -392,9 +416,15 @@ Khi tạo hồ sơ qua `POST /api/catalog/doctors`, quản trị viên đặt `u
 
 `patient_name` có thể là `null` với lịch cũ chưa lưu tên. API không trả email bệnh nhân.
 
+### PATCH `/api/booking/appointments/{appointment_id}/reschedule`
+
+Chá»‰ tÃ i khoáº£n `PATIENT` sá»Ÿ há»¯u lá»‹ch má»›i Ä‘Æ°á»£c Ä‘á»•i lá»‹ch. Nháº­n `{ "doctor_id": "uuid", "slot_id": "uuid" }`; lá»‹ch pháº£i cÃ²n `CONFIRMED`, chÆ°a `check-in` vÃ  khung giá» má»›i pháº£i cÃ²n sá»©c chá»©a. HÃ ng rÃ o 14 ngÃ y vÃ  kiá»ƒm tra trÃ¹ng khung giá» Ä‘Æ°á»£c Ã¡p dá»¥ng nhÆ° khi Ä‘áº·t lá»‹ch. Tráº£ `409 ALREADY_CHECKED_IN` náº¿u lá»‹ch Ä‘Ã£ tiáº¿p Ä‘Ã³n, `409 SLOT_FULL` hoáº·c `409 SLOT_UNAVAILABLE` náº¿u khÃ´ng cÃ²n chá»—. Ghi event `appointment.rescheduled` sau khi cáº­p nháº­t thÃ nh cÃ´ng.
+
 ### GET `/api/booking/admin/appointments`, PATCH `/api/booking/admin/appointments/{appointment_id}/cancel`, PATCH `/api/booking/admin/appointments/{appointment_id}/reschedule`
 
-Chỉ `ADMIN`. `GET` lọc theo `patient_id`, `status`, phân trang; mỗi mục dùng cấu trúc lịch hẹn công khai kèm `checked_in_at`. `PATCH .../cancel` nhận `{ "reason": "..." }` tùy chọn; lịch đã hủy trả `409 ALREADY_CANCELLED`, lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Hủy ghi event `appointment.cancelled` như luồng của chủ lịch.
+`ADMIN` và `RECEPTIONIST` đều có thể đặt/hủy/điều chỉnh lịch hộ theo nghiệp vụ tiếp nhận; quyền quản trị dữ liệu khác vẫn chỉ dành cho `ADMIN`.
+
+`ADMIN` và `RECEPTIONIST`. `GET` lọc theo `patient_id`, `status`, phân trang; mỗi mục dùng cấu trúc lịch hẹn công khai kèm `checked_in_at`. `PATCH .../cancel` nhận `{ "reason": "..." }` tùy chọn; lịch đã hủy trả `409 ALREADY_CANCELLED`, lịch đã tiếp đón trả `409 ALREADY_CHECKED_IN`. Hủy ghi event `appointment.cancelled` như luồng của chủ lịch.
 
 `PATCH .../reschedule` nhận `{ "doctor_id": "uuid", "slot_id": "uuid" }`. Giữ nguyên bệnh nhân, đổi bác sĩ/khung giờ trong một giao dịch, kiểm tra sức chứa 3 lịch của khung giờ mới. Lịch đã hủy hoặc đã tiếp đón trả `409`; khung giờ mới đầy trả `409 SLOT_FULL`. Ghi event `appointment.rescheduled` để thông báo cho người bệnh.
 

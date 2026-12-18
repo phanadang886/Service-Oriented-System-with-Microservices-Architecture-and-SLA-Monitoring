@@ -7,7 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import ensure_current_admin
+from services.catalog.app.doctor_accounts import ensure_current_staff, record_audit
 from services.catalog.app.models import Doctor, DoctorQuestion, PatientRequest
 from services.catalog.app.routers.questions import QuestionView, replies_for, view as question_view
 from services.catalog.app.schemas import (
@@ -20,7 +20,7 @@ from services.common.schemas import CurrentUser, PaginationResponse
 router = APIRouter(prefix="/api/catalog", tags=["Admin"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
-Admin = Annotated[CurrentUser, Depends(require_role(["ADMIN"]))]
+Staff = Annotated[CurrentUser, Depends(require_role(["ADMIN", "RECEPTIONIST"]))]
 
 
 def request_view(item: PatientRequest) -> PatientRequestView:
@@ -92,7 +92,7 @@ async def list_my_patient_requests(
 @router.get("/admin/requests", response_model=PaginationResponse[PatientRequestView])
 async def list_patient_requests(
     request: Request,
-    user: Admin,
+    user: Staff,
     db: DB,
     status: Literal["PENDING", "ASSIGNED"] | None = None,
     q: str | None = Query(default=None, max_length=100),
@@ -102,7 +102,7 @@ async def list_patient_requests(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
 ):
-    await ensure_current_admin(request, user)
+    await ensure_current_staff(request, user)
     filters = [PatientRequest.consultation_type == "NORMAL"]
     if status:
         filters.append(PatientRequest.status == status)
@@ -117,8 +117,8 @@ async def list_patient_requests(
 
 
 @router.put("/admin/requests/{request_id}/assign", response_model=PatientRequestView)
-async def assign_patient_request(request_id: UUID, body: PatientRequestAssign, request: Request, user: Admin, db: DB):
-    await ensure_current_admin(request, user)
+async def assign_patient_request(request_id: UUID, body: PatientRequestAssign, request: Request, user: Staff, db: DB):
+    await ensure_current_staff(request, user)
     item = await db.scalar(select(PatientRequest).where(PatientRequest.id == str(request_id)))
     if item is None:
         raise AppException(404, "Không tìm thấy yêu cầu người bệnh", "PATIENT_REQUEST_NOT_FOUND")
@@ -129,21 +129,25 @@ async def assign_patient_request(request_id: UUID, body: PatientRequestAssign, r
     item.status = "ASSIGNED"
     item.assigned_at = datetime.now(timezone.utc)
     await db.commit()
+    await record_audit(request, user, "ASSIGN_PATIENT_REQUEST", "PATIENT_REQUEST", item.id,
+                       {"doctor_id": doctor.id})
     item = await db.scalar(select(PatientRequest).where(PatientRequest.id == item.id))
     return request_view(item)
 
 
 @router.put("/admin/requests/{request_id}/resolve", response_model=PatientRequestView)
 async def resolve_patient_request(
-    request_id: UUID, body: InboxResolve, request: Request, user: Admin, db: DB,
+    request_id: UUID, body: InboxResolve, request: Request, user: Staff, db: DB,
 ):
-    await ensure_current_admin(request, user)
+    await ensure_current_staff(request, user)
     item = await db.scalar(select(PatientRequest).where(PatientRequest.id == str(request_id)))
     if item is None:
         raise AppException(404, "Không tìm thấy yêu cầu người bệnh", "PATIENT_REQUEST_NOT_FOUND")
     item.resolved_at = datetime.now(timezone.utc) if body.resolved else None
     item.resolved_by = user.id if body.resolved else None
     await db.commit()
+    await record_audit(request, user, "RESOLVE_PATIENT_REQUEST", "PATIENT_REQUEST", item.id,
+                       {"resolved": body.resolved})
     item = await db.scalar(select(PatientRequest).where(PatientRequest.id == item.id))
     return request_view(item)
 
@@ -151,7 +155,7 @@ async def resolve_patient_request(
 @router.get("/admin/questions", response_model=PaginationResponse[QuestionView])
 async def list_all_questions(
     request: Request,
-    user: Admin,
+    user: Staff,
     db: DB,
     q: str | None = Query(default=None, max_length=100),
     date_from: date | None = None,
@@ -160,7 +164,7 @@ async def list_all_questions(
     page: int = Query(1, ge=1),
     limit: int = Query(20, ge=1, le=100),
 ):
-    await ensure_current_admin(request, user)
+    await ensure_current_staff(request, user)
     filters = []
     if q and q.strip():
         pattern = f"%{q.strip()}%"
@@ -190,9 +194,9 @@ async def list_all_questions(
 
 @router.put("/admin/questions/{question_id}/resolve", response_model=QuestionView)
 async def resolve_question(
-    question_id: UUID, body: InboxResolve, request: Request, user: Admin, db: DB,
+    question_id: UUID, body: InboxResolve, request: Request, user: Staff, db: DB,
 ):
-    await ensure_current_admin(request, user)
+    await ensure_current_staff(request, user)
     match = (await db.execute(
         select(DoctorQuestion, Doctor.full_name).outerjoin(
             Doctor, Doctor.id == DoctorQuestion.doctor_id,
@@ -204,4 +208,6 @@ async def resolve_question(
     question.resolved_at = datetime.now(timezone.utc) if body.resolved else None
     question.resolved_by = user.id if body.resolved else None
     await db.commit()
+    await record_audit(request, user, "RESOLVE_QUESTION", "QUESTION", question.id,
+                       {"resolved": body.resolved})
     return question_view(question, doctor_name, include_patient=True)

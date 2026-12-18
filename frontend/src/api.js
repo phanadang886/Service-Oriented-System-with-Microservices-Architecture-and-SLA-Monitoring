@@ -138,6 +138,10 @@ export async function fetchDepartments(page = 1, limit = 50) {
   return await apiRequest(`/catalog/departments?page=${page}&limit=${limit}`);
 }
 
+export function createDepartment(payload) {
+  return apiRequest('/catalog/departments', { method: 'POST', body: JSON.stringify(payload) });
+}
+
 export async function fetchDoctors({ department_id, q, page = 1, limit = 20, acceptsQuestions, signal } = {}) {
   const params = new URLSearchParams({ page, limit });
   if (department_id) params.append('department_id', department_id);
@@ -242,6 +246,10 @@ export function fetchBranches(page = 1, signal) {
   return apiRequest(`/catalog/branches?page=${page}&limit=100`, { signal });
 }
 
+export function createBranch(payload) {
+  return apiRequest('/catalog/branches', { method: 'POST', body: JSON.stringify(payload) });
+}
+
 export function fetchReceptionAppointments(page, status, signal) {
   const params = new URLSearchParams({ page, limit: 20 });
   if (status) params.set('status', status);
@@ -271,6 +279,13 @@ export async function cancelAppointment(appointment_id) {
   return await apiRequest(`/booking/appointments/${appointment_id}/cancel`, {
     method: 'PATCH',
     body: JSON.stringify({ reason: 'Bệnh nhân yêu cầu hủy' })
+  });
+}
+
+export function rescheduleAppointment(appointment_id, doctor_id, slot_id) {
+  return apiRequest(`/booking/appointments/${encodeURIComponent(appointment_id)}/reschedule`, {
+    method: 'PATCH',
+    body: JSON.stringify({ doctor_id, slot_id }),
   });
 }
 
@@ -328,20 +343,56 @@ export function fetchAdminPatient(patient_id, signal) {
   return apiRequest(`/auth/admin/patients/${encodeURIComponent(patient_id)}`, { signal });
 }
 
+export function createAdminPatient(payload) {
+  return apiRequest('/auth/admin/patients', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function deactivateAdminPatient(patient_id) {
+  return apiRequest(`/auth/admin/patients/${encodeURIComponent(patient_id)}`, { method: 'DELETE' });
+}
+
+export function createReceptionist(payload) {
+  return apiRequest('/auth/receptionists', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function createDoctor(payload) {
+  return apiRequest('/catalog/doctors', { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export function deactivateDoctor(doctor_id) {
+  return apiRequest(`/catalog/admin/doctors/${encodeURIComponent(doctor_id)}`, { method: 'DELETE' });
+}
+
+export function fetchAuditLogs({ page = 1, limit = 50, signal } = {}) {
+  return apiRequest(`/auth/admin/audit-logs?page=${page}&limit=${limit}`, { signal, cache: 'no-store' });
+}
+
 export function adminRescheduleAppointment(appointment_id, doctor_id, slot_id) {
   return apiRequest(`/booking/admin/appointments/${encodeURIComponent(appointment_id)}/reschedule`, {
     method: 'PATCH', body: JSON.stringify({ doctor_id, slot_id }),
   });
 }
-export function fetchPeriodicSlots(day, branchId, signal) {
+export function fetchPeriodicSlots(day, branchId, signal, departmentId) {
   const params = new URLSearchParams({ date: day });
   if (branchId) params.set('branch_id', branchId);
+  if (departmentId) params.set('department_id', departmentId);
   return apiRequest(`/booking/periodic/slots?${params}`, { signal, cache: 'no-store' });
 }
 
-export function bookPeriodicAppointment(start_time, branch_id) {
+export function bookPeriodicAppointment(start_time, branch_id, department_id) {
   return apiRequest('/booking/periodic/appointments', {
     method: 'POST',
-    body: JSON.stringify({ start_time, branch_id: branch_id || null }),
+    body: JSON.stringify({
+      start_time,
+      branch_id: branch_id || null,
+      department_id: department_id || null,
+    }),
+  });
+}
+
+export function adminBookPeriodicAppointment(patient_id, start_time, branch_id, department_id) {
+  return apiRequest('/booking/periodic/appointments', {
+    method: 'POST',
+    body: JSON.stringify({ patient_id, start_time, branch_id: branch_id || null, department_id: department_id || null }),
   });
 }

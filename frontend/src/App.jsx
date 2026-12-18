@@ -10,6 +10,8 @@ import PersonalProfile, { needsPersonalProfile } from './components/PersonalProf
 import ReviewPage from './components/ReviewPage';
 import Reception from './components/Reception';
 import AdminDashboard from './components/AdminDashboard';
+import StaffOverview from './components/StaffOverview';
+import CatalogManagement from './components/CatalogManagement';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
 import NotificationsPage from './components/NotificationsPage';
 import { bookPeriodicAppointment, createPatientRequest, fetchBranches, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, fetchPeriodicSlots, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
@@ -177,16 +179,16 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
   useEffect(() => { fetchDepartments(1, 100).then(data => setDepartments(data.items || [])).catch(() => {}); }, []);
   useEffect(() => { fetchBranches(1).then(data => setBranches(data.items || [])).catch(() => {}); }, []);
   useEffect(() => {
-    if (mode !== 'normal' || !appointmentDate) { setPeriodicSlots([]); setPeriodicStart(''); return undefined; }
+    if (mode !== 'normal' || !appointmentDate || !departmentId) { setPeriodicSlots([]); setPeriodicStart(''); return undefined; }
     const controller = new AbortController();
     setPeriodicLoading(true);
     setPeriodicStart('');
-    fetchPeriodicSlots(appointmentDate, periodicBranch, controller.signal)
+    fetchPeriodicSlots(appointmentDate, periodicBranch, controller.signal, departmentId)
       .then(data => { if (!controller.signal.aborted) setPeriodicSlots(data.items || []); })
       .catch(() => { if (!controller.signal.aborted) { setPeriodicSlots([]); setError('Không tải được khung giờ khám định kỳ.'); } })
       .finally(() => { if (!controller.signal.aborted) setPeriodicLoading(false); });
     return () => controller.abort();
-  }, [mode, appointmentDate, periodicBranch]);
+  }, [mode, appointmentDate, periodicBranch, departmentId]);
   useEffect(() => {
     if (!departmentId) { setDoctors(initialDoctor ? [initialDoctor] : []); setDoctorId(initialDoctor?.id || ''); return; }
     fetchDoctors({ department_id: departmentId, page: 1, limit: 100 }).then(data => {
@@ -203,11 +205,11 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
     // snapshot here instead of keeping the previous department filter.
     fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => setDoctors([]));
   }
-  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && (mode === 'normal' ? periodicStart : departmentId));
+  const canContinue = step === 1 ? true : Boolean(mode && appointmentDate && departmentId && (mode === 'normal' ? periodicStart : true));
   const clockText = value => new Date(value).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Ho_Chi_Minh' });
   async function next() {
     if (submitting) return;
-    if (!canContinue) { setError(mode === 'requested' ? 'Vui lòng chọn ngày và chuyên khoa.' : 'Vui lòng chọn ngày và khung giờ khám định kỳ.'); return; }
+    if (!canContinue) { setError(mode === 'requested' ? 'Vui lòng chọn ngày và chuyên khoa.' : 'Vui lòng chọn chuyên khoa, ngày và khung giờ khám định kỳ.'); return; }
     setError('');
     if (step === 1) {
       setStep(2);
@@ -282,6 +284,12 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
             <label className="field"><span className="field__label">Chuyên khoa {doctorId && <small>(Tự động theo bác sĩ)</small>}</span><select className="select" disabled={Boolean(doctorId)} value={departmentId} onChange={event => setDepartmentId(event.target.value)}><option value="">Chọn chuyên khoa</option>{departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}</select></label>
           </>}
           {mode === 'normal' && <>
+            <label className="field"><span className="field__label">Chuyên khoa</span>
+              <select className="select" value={departmentId} onChange={event => { setDepartmentId(event.target.value); setPeriodicStart(''); }}>
+                <option value="">Chọn chuyên khoa</option>
+                {departments.map(department => <option key={department.id} value={department.id}>{department.name}</option>)}
+              </select>
+            </label>
             <label className="field"><span className="field__label">Chi nhánh</span>
               <select className="select" value={periodicBranch} onChange={event => setPeriodicBranch(event.target.value)}>
                 <option value="">Tất cả chi nhánh</option>
@@ -294,7 +302,7 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
                 {periodicSlots.map(item => <option key={item.start_time} value={item.start_time}>{clockText(item.start_time)} · còn {item.available} bác sĩ</option>)}
               </select>
             </label>
-            <p className="field__hint">Hệ thống tự xếp bác sĩ đa khoa ít lịch nhất trong 2 tuần tới. Không cần chọn bác sĩ hay chuyên khoa.</p>
+            <p className="field__hint">{departmentId ? 'Hệ thống tự xếp bác sĩ thuộc chuyên khoa đã chọn, ưu tiên người ít lịch nhất trong 2 tuần tới.' : 'Hệ thống tự xếp bác sĩ đa khoa ít lịch nhất trong 2 tuần tới.'} Bạn chỉ cần chọn khung giờ.</p>
           </>}
           <div className="booking-summary"><span>Triệu chứng: {symptoms ? `${symptoms.slice(0, 90)}${symptoms.length > 90 ? '…' : ''}` : 'Chưa cung cấp'}</span></div>
         </section>
@@ -423,9 +431,9 @@ export default function App() {
   const [session, setSession] = useState(getSessionVersion);
   const [activeTab, setActiveTab] = useState(() => {
     const role = getStoredUser()?.role;
-    return role === 'RECEPTIONIST' ? 'reception' : role === 'ADMIN' ? 'admin' : 'home';
+    return role === 'RECEPTIONIST' || role === 'ADMIN' ? 'overview' : 'home';
   });
-  const [adminTab, setAdminTab] = useState('pending');
+  const [adminTab, setAdminTab] = useState('overview');
   const [isAuthOpen, setIsAuthOpen] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState(null);
   const [bookingFlow, setBookingFlow] = useState(false);
@@ -479,7 +487,7 @@ export default function App() {
     setUser(null);
     setSession(getSessionVersion());
     setActiveTab('home');
-    setAdminTab('pending');
+    setAdminTab('overview');
     setDoctorId(null);
     setQuestionDoctor(null);
     setSelectedDoctor(null);
@@ -500,13 +508,14 @@ export default function App() {
       setActiveTab('account');
     } else if (signedInUser?.role === 'RECEPTIONIST') {
       setSelectedDoctor(null);
-      setActiveTab('reception');
+      setAdminTab('overview');
+      setActiveTab('overview');
     } else if (signedInUser?.role === 'ADMIN') {
       setSelectedDoctor(null);
       setQuestionDoctor(null);
       setDoctorId(null);
-      setAdminTab('pending');
-      setActiveTab('admin');
+      setAdminTab('overview');
+      setActiveTab('overview');
     } else if (activeTab === 'reception') {
       setActiveTab('home');
     }
@@ -566,7 +575,7 @@ export default function App() {
 
   async function completeBookingFlow(data) {
     if (data.mode === 'normal') {
-      await bookPeriodicAppointment(data.periodicStart, data.branchId);
+      await bookPeriodicAppointment(data.periodicStart, data.branchId, data.departmentId);
       setBookingFlow(false);
       setBookingSuccess(null);
       navigate('my-appointments');
@@ -588,10 +597,10 @@ export default function App() {
     <div className="app">
       <Navbar
         user={user}
-        activeTab={user?.role === 'ADMIN' ? adminTab : visibleTab}
+        activeTab={user?.role === 'ADMIN' || user?.role === 'RECEPTIONIST' ? (['overview', 'pending', 'resolved', 'patients', 'manage', 'catalog', 'reception', 'prices'].includes(visibleTab) ? visibleTab : adminTab) : visibleTab}
         profileRequired={profileRequired}
         setActiveTab={navigate}
-        onAdminTab={next => { setActiveTab('admin'); setAdminTab(next); }}
+        onAdminTab={next => { setAdminTab(next); setActiveTab(next); }}
         onOpenAuth={openAuth}
         onProfile={openPatientProfiles}
         onLogout={handleLogout}
@@ -599,8 +608,10 @@ export default function App() {
 
       <main className="app__main" id="main-content" tabIndex={-1}>
         {visibleTab === 'home' && <HomeDashboard user={user} onBook={startBooking} onBrowseDoctors={({ type } = {}) => navigate(type || 'doctors')} onAppointments={() => navigate('my-appointments')} onProfile={openPatientProfiles} onOpenAuth={openAuth} bookingSuccess={bookingSuccess} />}
-        {visibleTab === 'reception' && user?.role === 'RECEPTIONIST' && <Reception key={session} branchId={user.branch_id} onOpenAuth={openAuth} />}
-        {visibleTab === 'admin' && user?.role === 'ADMIN' && <AdminDashboard user={user} tab={adminTab} />}
+        {visibleTab === 'overview' && (user?.role === 'RECEPTIONIST' || user?.role === 'ADMIN') && <StaffOverview user={user} onNavigate={navigate} />}
+        {visibleTab === 'reception' && (user?.role === 'RECEPTIONIST' || user?.role === 'ADMIN') && <Reception key={session} branchId={user?.branch_id} onOpenAuth={openAuth} />}
+        {visibleTab === 'catalog' && user?.role === 'ADMIN' && <CatalogManagement />}
+        {['pending', 'resolved', 'patients', 'manage'].includes(visibleTab) && (user?.role === 'RECEPTIONIST' || user?.role === 'ADMIN') && <AdminDashboard user={user} tab={visibleTab} />}
         {visibleTab === 'doctors' && <div hidden={Boolean(doctorId)}><DoctorList key={activeTab} onSelectDoctor={startBookingWithDoctor} onViewDoctor={openDoctorProfile} /></div>}
         {visibleTab === 'prices' && <GroupedPricesPage onNavigate={navigate} />}
         {!profileRequired && visibleTab === 'doctors' && doctorId && <DoctorProfile doctorId={doctorId} onBack={() => { setDoctorId(null); document.getElementById('main-content')?.focus(); }} onBook={startBookingWithDoctor} onAsk={doctor => { navigate('questions'); setQuestionDoctor(doctor); }} />}

@@ -80,16 +80,24 @@ class PeriodicSlots(BaseModel):
 async def periodic_slots(
     clinic_date: date = Query(alias="date"),
     branch_id: UUID | None = None,
+    department_id: UUID | None = None,
     db: AsyncSession = Depends(get_db),
 ):
     start = datetime.combine(clinic_date, time.min, timezone(timedelta(hours=7)))
     end = start + timedelta(days=1)
     filters = [
-        Doctor.is_general_practice.is_(True), Doctor.is_active.is_(True),
-        TimeSlot.is_available.is_(True), TimeSlot.start_time >= start, TimeSlot.start_time < end,
+        Doctor.is_active.is_(True), TimeSlot.is_available.is_(True),
+        TimeSlot.start_time >= start, TimeSlot.start_time < end,
     ]
     if branch_id is not None:
         filters.append(TimeSlot.branch_id == str(branch_id))
+    if department_id is not None:
+        filters.append(Doctor.department_id == str(department_id))
+    else:
+        # Không chọn khoa: khám thông thường dùng pool bác sĩ đa khoa.
+        # Khi người bệnh đã chọn khoa, cho phép hệ thống chọn bác sĩ đang
+        # mở lịch trong chính khoa đó (không bắt buộc cờ đa khoa).
+        filters.append(Doctor.is_general_practice.is_(True))
     rows = (await db.execute(
         select(TimeSlot, Doctor.full_name, Doctor.price, Department.name, TimeSlot.branch_id, Branch.name)
         .join(Doctor, Doctor.id == TimeSlot.doctor_id)

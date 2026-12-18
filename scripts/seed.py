@@ -179,18 +179,21 @@ def seed_doctors(conn: psycopg.Connection, departments: dict[str, str]) -> list[
 
 
 def build_slot_times(first_day: date | None = None) -> list[tuple[datetime, datetime]]:
-    """Sinh khung gio cho 10 ngay lam viec (khoang 2 tuan), bo Thu Bay va Chu Nhat."""
+    """Sinh khung giờ cho 10 ngày liên tiếp để dễ demo, kể cả cuối tuần.
+
+    Lịch nghỉ/thứ Bảy, Chủ nhật là quy tắc vận hành có thể cấu hình ở tầng
+    bệnh viện. Bộ seed dùng cho demo không tự loại ngày cuối tuần; ngày nào có
+    khung giờ được mở trong Catalog thì ngày đó được phép đặt.
+    """
     if first_day is None:
         first_day = datetime.now(VN_TZ).date() + timedelta(days=1)
     result: list[tuple[datetime, datetime]] = []
     day = datetime.combine(first_day, datetime.min.time(), tzinfo=VN_TZ) - timedelta(days=1)
-    workdays = 0
+    days = 0
 
-    while workdays < SLOT_DAYS:
+    while days < SLOT_DAYS:
         day += timedelta(days=1)
-        if day.weekday() >= 5:
-            continue
-        workdays += 1
+        days += 1
         for hour in MORNING_HOURS + AFTERNOON_HOURS:
             for minute in (0, SLOT_MINUTES):
                 start = day.replace(hour=hour, minute=minute)
@@ -495,7 +498,7 @@ def main() -> int:
         type=date.fromisoformat,
         default=None,
         metavar="YYYY-MM-DD",
-        help="Ngay lam viec dau tien khi nap khung gio (mac dinh: ngay mai, bo qua cuoi tuan).",
+        help="Ngay dau tien khi nap khung gio (mac dinh: ngay mai; khong tu loai cuoi tuan).",
     )
     args = parser.parse_args()
 
