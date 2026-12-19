@@ -15,7 +15,7 @@ import CatalogManagement from './components/CatalogManagement';
 import PatientProfilePage, { createPrimaryProfile } from './components/PatientProfilePage';
 import NotificationsPage from './components/NotificationsPage';
 import { bookPeriodicAppointment, createPatientRequest, fetchBranches, fetchDepartments, fetchDoctorProfile, fetchDoctors, fetchMyAppointments, fetchMyPatientRequests, fetchPeriodicSlots, getCurrentUser, getSessionVersion, getStoredUser, handleSessionStorage, logoutUser, setStoredUser } from './api';
-import { Notice, appointmentCode, clinicDateKey } from './components/shared';
+import { Notice, appointmentCode, clinicDateKey, maskDateText } from './components/shared';
 import './styles.css';
 
 const quickActions = [
@@ -235,8 +235,9 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
     }
   }
   function handleDateInput(value) {
-    setAppointmentDateInput(value);
-    const match = value.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+    const masked = maskDateText(value);
+    setAppointmentDateInput(masked);
+    const match = masked.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
     if (!match) { setAppointmentDate(''); return; }
     const [, day, month, year] = match;
     const parsed = new Date(`${year}-${month}-${day}T00:00:00`);
@@ -260,7 +261,7 @@ function AppointmentFlow({ user, profiles, initialDoctor, onBack, onComplete, on
       <div className="booking-progress"><span style={{ width: `${step * 50}%` }} /></div>
       {step === 1 ? <>
         <section className="booking-card"><div className="booking-card__heading"><h2>Chọn người đi khám</h2><button type="button" className="home-link" onClick={onManageProfiles}>＋ Quản lý hồ sơ</button></div><div className="booking-profile-options">{profiles.map(profile => <button type="button" className={`patient-chip ${patientProfileId === profile.id ? 'patient-chip--active' : ''}`} key={profile.id} onClick={() => setPatientProfileId(profile.id)}><span className="patient-chip__avatar">{(profile.administrative?.fullName || '?').slice(0, 1).toUpperCase()}</span><span><strong>{profile.administrative?.fullName || 'Chưa đặt tên'}</strong><small>{profile.relation || 'Người thân'}</small></span><span className="patient-chip__check">{patientProfileId === profile.id ? '✓' : ''}</span></button>)}</div>{selectedPatientProfile && <p className="booking-profile-note">Bạn đang đặt lịch cho <strong>{selectedPatientProfile.administrative?.fullName}</strong>.</p>}</section>
-        <section className="booking-card"><h2>Mô tả & Triệu chứng</h2><textarea className="textarea booking-symptoms" value={symptoms} onChange={event => setSymptoms(event.target.value)} placeholder="Mô tả rõ triệu chứng bệnh của bạn (ví dụ: Ho sốt 2 ngày nay, đau bụng vùng thượng vị...)" /><label className="upload-box"><span>＋</span><strong>Đính kèm ảnh</strong><small>Tối đa 3 ảnh</small><input type="file" accept="image/*" multiple /></label><p className="booking-hint">ⓘ Cung cấp chi tiết triệu chứng giúp bệnh viện phân loại chuyên khoa phù hợp hơn.</p></section>
+        <section className="booking-card"><h2>Mô tả & Triệu chứng</h2><textarea className="textarea booking-symptoms" value={symptoms} onChange={event => setSymptoms(event.target.value)} placeholder="Mô tả rõ triệu chứng bệnh của bạn (ví dụ: Ho sốt 2 ngày nay, đau bụng vùng thượng vị...)" /><p className="booking-hint">ⓘ Cung cấp chi tiết triệu chứng giúp bệnh viện phân loại chuyên khoa phù hợp hơn.</p></section>
       </> : <>
         <section className="booking-card booking-fields booking-fields--stack">
           <label className="field">

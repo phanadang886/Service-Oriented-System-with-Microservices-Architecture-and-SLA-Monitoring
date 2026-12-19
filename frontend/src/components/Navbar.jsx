@@ -6,11 +6,11 @@ export default function Navbar({ user, onOpenAuth, onProfile, onLogout, activeTa
   const isAdmin = user?.role === 'ADMIN';
   const isStaff = isAdmin || user?.role === 'RECEPTIONIST';
   const pages = profileRequired ? [] : !isStaff ? PATIENT_PAGES : (isAdmin
-    ? [['overview', 'Tổng quan'], ['manage', 'Quản lý tài khoản'], ['doctors', 'Quản lý bác sĩ'], ['catalog', 'Khoa và chi nhánh'], ['pending', 'Phân công lịch khám'], ['questions-staff', 'Hỏi đáp – Tư vấn'], ['prices', 'Bảng giá'], ['reception', 'Tiếp nhận']]
-    : [['overview', 'Tổng quan'], ['appointments', 'Quản lý lịch hẹn'], ['patients', 'Tra cứu bệnh nhân'], ['register', 'Đăng ký khám'], ['checkin', 'Tiếp nhận bệnh nhân'], ['queue', 'Quản lý hàng đợi']]);
+    ? [['overview', 'Tổng quan'], ['manage', 'Quản lý tài khoản'], ['catalog', 'Khoa và chi nhánh'], ['pending', 'Tư vấn - Phân công'], ['prices', 'Bảng giá'], ['reception', 'Tiếp nhận']]
+    : [['overview', 'Tổng quan'], ['appointments', 'Quản lý lịch hẹn'], ['patients', 'Tra cứu bệnh nhân'], ['pending', 'Tư vấn - Phân công'], ['checkin', 'Tiếp nhận bệnh nhân']]);
 
   function staffNavigate(id) {
-    onAdminTab(id === 'register' ? 'patients' : ['appointments', 'checkin', 'queue'].includes(id) ? 'reception' : id === 'doctors' ? 'manage' : id === 'questions-staff' ? 'pending' : id);
+    onAdminTab(['appointments', 'checkin'].includes(id) ? 'reception' : id);
   }
 
   return (
@@ -18,7 +18,7 @@ export default function Navbar({ user, onOpenAuth, onProfile, onLogout, activeTa
       <div className="shell masthead__inner">
         <button className="brand" onClick={() => isStaff ? onAdminTab('overview') : setActiveTab('home')}><span className="brand__mark">+</span><span>Med<span>Booking</span></span></button>
         <nav className="tabs" aria-label="Khu vực chính">
-          {pages.map(([id, label]) => <button key={id} className="tab" aria-current={(activeTab === id || (['appointments', 'checkin', 'queue'].includes(id) && activeTab === 'reception') || (id === 'doctors' && activeTab === 'manage') || (id === 'questions-staff' && activeTab === 'pending')) ? 'page' : undefined} onClick={() => isStaff ? staffNavigate(id) : setActiveTab(id)}>{label}</button>)}
+          {pages.map(([id, label]) => <button key={id} className="tab" aria-current={(activeTab === id || (['appointments', 'checkin', 'queue'].includes(id) && activeTab === 'reception')) ? 'page' : undefined} onClick={() => isStaff ? staffNavigate(id) : setActiveTab(id)}>{label}</button>)}
         </nav>
         <div className="account">
           {user ? <>

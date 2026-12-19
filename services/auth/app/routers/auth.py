@@ -19,6 +19,7 @@ from services.common.auth import get_current_user, require_role
 from services.common.schemas import CurrentUser
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+internal_router = APIRouter(include_in_schema=False)
 
 
 async def require_stored_admin(user: CurrentUser, db: AsyncSession) -> User:
@@ -205,7 +206,7 @@ async def list_audit_logs(
             "total": total or 0, "page": page, "limit": limit}
 
 
-@router.post("/internal/audit", include_in_schema=False)
+@internal_router.post("/internal/audit")
 async def internal_audit(body: InternalAuditWrite, db: AsyncSession = Depends(get_db)):
     entry = AuditLog(**body.model_dump())
     db.add(entry)

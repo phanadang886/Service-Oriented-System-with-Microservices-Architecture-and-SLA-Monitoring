@@ -2,10 +2,12 @@
 FROM node:20-alpine AS build
 
 WORKDIR /app
-COPY frontend/package.json ./
-RUN npm install
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci --ignore-scripts
 
-COPY frontend/ ./
+COPY frontend/index.html frontend/vite.config.js ./
+COPY frontend/src/ ./src/
+COPY frontend/public/ ./public/
 RUN npm run build
 
 # Production stage (Nginx phục vụ file tĩnh - Tuần 3)
