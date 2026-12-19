@@ -73,6 +73,49 @@ class ReceptionistCreate(BaseModel):
         return value
 
 
+class AdminPatientCreate(BaseModel):
+    """Minimum data needed for a patient account created by hospital staff."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    email: EmailStr
+    password: str = Field(min_length=6, max_length=72)
+    full_name: str = Field(min_length=2, max_length=255)
+
+    @field_validator("full_name")
+    @classmethod
+    def strip_patient_name(cls, value: str) -> str:
+        return value.strip()
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_bytes(cls, value: str) -> str:
+        if len(value.encode("utf-8")) > 72:
+            raise ValueError("Mật khẩu tối đa 72 byte")
+        return value
+
+
+class AuditLogView(BaseModel):
+    id: str
+    actor_id: str
+    actor_role: str
+    action: str
+    target_type: str
+    target_id: str | None
+    details: dict
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InternalAuditWrite(BaseModel):
+    actor_id: str
+    actor_role: str
+    action: str = Field(min_length=2, max_length=80)
+    target_type: str = Field(min_length=2, max_length=40)
+    target_id: str | None = Field(default=None, max_length=36)
+    details: dict = Field(default_factory=dict)
+
+
 class BranchIdentity(BaseModel):
     id: UUID
 

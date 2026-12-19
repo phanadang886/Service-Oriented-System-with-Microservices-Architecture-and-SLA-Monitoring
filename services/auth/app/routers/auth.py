@@ -7,10 +7,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import String, cast, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from services.auth.app.database import get_db
-from services.auth.app.models import User, RoleEnum
+from services.auth.app.models import AuditLog, User, RoleEnum
 from services.auth.app.schemas import (
-    BranchIdentity, LoginRequest, PersonalProfileSaved, PersonalProfileView, PersonalProfileWrite,
-    ProfileUpdate, ReceptionistCreate, RegisterRequest, TokenResponse, UserInToken, UserResponse,
+    AdminPatientCreate, AuditLogView, BranchIdentity, InternalAuditWrite, LoginRequest,
+    PersonalProfileSaved, PersonalProfileView, PersonalProfileWrite, ProfileUpdate,
+    ReceptionistCreate, RegisterRequest, TokenResponse, UserInToken, UserResponse,
 )
 from services.auth.app.security import hash_password, verify_password, create_access_token
 from services.common.errors import AppException
@@ -18,6 +19,37 @@ from services.common.auth import get_current_user, require_role
 from services.common.schemas import CurrentUser
 
 router = APIRouter(prefix="/api/auth", tags=["Auth"])
+internal_router = APIRouter(include_in_schema=False)
+
+
+async def require_stored_admin(user: CurrentUser, db: AsyncSession) -> User:
+    """Re-check the role in Auth DB instead of trusting a stale JWT claim."""
+    account = await db.get(User, user.id)
+    if account is None or not account.is_active or account.role != RoleEnum.ADMIN:
+        raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
+    return account
+
+
+async def require_stored_staff(user: CurrentUser, db: AsyncSession) -> User:
+    """Re-check active staff access for endpoints shared by reception and admin."""
+    account = await db.get(User, user.id)
+    if account is None or not account.is_active or account.role not in (RoleEnum.ADMIN, RoleEnum.RECEPTIONIST):
+        raise AppException(403, "TÃ i khoáº£n khÃ´ng cÃ²n quyá»n nhÃ¢n viÃªn", "FORBIDDEN")
+    return account
+
+
+async def write_audit(
+    db: AsyncSession, actor: CurrentUser | User, action: str,
+    target_type: str, target_id: str | None = None, details: dict | None = None,
+) -> AuditLog:
+    role = actor.role.value if isinstance(actor.role, RoleEnum) else str(actor.role)
+    entry = AuditLog(
+        actor_id=str(actor.id), actor_role=role, action=action,
+        target_type=target_type, target_id=str(target_id) if target_id else None,
+        details=details or {},
+    )
+    db.add(entry)
+    return entry
 
 
 @router.post("/receptionists", response_model=UserResponse, status_code=201)
@@ -27,6 +59,7 @@ async def provision_receptionist(
     db: AsyncSession = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store"
+    await require_stored_admin(current_user, db)
     role = select(User.role).where(User.id == current_user.id)
     if await db.scalar(role) != RoleEnum.ADMIN:
         raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
@@ -55,21 +88,25 @@ async def provision_receptionist(
         if await db.scalar(select(User.id).where(User.email == body.email)):
             raise AppException(409, "Email này đã được sử dụng", "EMAIL_EXISTS") from None
         raise
+    await write_audit(db, current_user, "CREATE_RECEPTIONIST", "USER", user.id,
+                      {"email": user.email, "branch_id": user.branch_id})
+    await db.commit()
     return user
 
 
 @router.get("/admin/patients")
 async def search_patients(
-    user: CurrentUser = Depends(require_role(["ADMIN"])),
+    user: CurrentUser = Depends(require_role(["ADMIN", "RECEPTIONIST"])),
     db: AsyncSession = Depends(get_db),
     q: str | None = Query(default=None, max_length=100),
     page: int = Query(default=1, ge=1),
     limit: int = Query(default=20, ge=1, le=100),
 ):
+    await require_stored_staff(user, db)
     stored = await db.scalar(select(User.role).where(User.id == user.id))
-    if stored != RoleEnum.ADMIN:
+    if stored not in (RoleEnum.ADMIN, RoleEnum.RECEPTIONIST):
         raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
-    filters = [User.role == RoleEnum.PATIENT]
+    filters = [User.role == RoleEnum.PATIENT, User.is_active.is_(True)]
     term = (q or "").strip()
     if term:
         pattern = f"%{term}%"
@@ -93,14 +130,15 @@ async def search_patients(
 @router.get("/admin/patients/{patient_id}")
 async def patient_detail(
     patient_id: str,
-    user: CurrentUser = Depends(require_role(["ADMIN"])),
+    user: CurrentUser = Depends(require_role(["ADMIN", "RECEPTIONIST"])),
     db: AsyncSession = Depends(get_db),
 ):
+    await require_stored_staff(user, db)
     stored = await db.scalar(select(User.role).where(User.id == user.id))
-    if stored != RoleEnum.ADMIN:
+    if stored not in (RoleEnum.ADMIN, RoleEnum.RECEPTIONIST):
         raise AppException(403, "Tài khoản không còn quyền quản trị", "FORBIDDEN")
     account = await db.get(User, patient_id)
-    if account is None or account.role != RoleEnum.PATIENT:
+    if account is None or not account.is_active or account.role != RoleEnum.PATIENT:
         raise AppException(404, "Không tìm thấy bệnh nhân", "PATIENT_NOT_FOUND")
     return {
         "id": account.id, "email": account.email, "full_name": account.full_name,
@@ -109,6 +147,71 @@ async def patient_detail(
         "ward": account.ward, "address": account.address,
         "created_at": account.created_at,
     }
+
+
+@router.post("/admin/patients", response_model=UserResponse, status_code=201)
+async def create_patient(
+    body: AdminPatientCreate,
+    current_user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_stored_admin(current_user, db)
+    account = User(
+        email=body.email, full_name=body.full_name,
+        hashed_password=hash_password(body.password), role=RoleEnum.PATIENT,
+    )
+    db.add(account)
+    try:
+        await db.flush()
+        await write_audit(db, current_user, "CREATE_PATIENT", "USER", account.id,
+                          {"email": account.email, "full_name": account.full_name})
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        raise AppException(409, "Email này đã được sử dụng", "EMAIL_EXISTS") from None
+    await db.refresh(account)
+    return account
+
+
+@router.delete("/admin/patients/{patient_id}")
+async def deactivate_patient(
+    patient_id: str,
+    current_user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+):
+    await require_stored_admin(current_user, db)
+    account = await db.get(User, patient_id)
+    if account is None or account.role != RoleEnum.PATIENT:
+        raise AppException(404, "Không tìm thấy bệnh nhân", "PATIENT_NOT_FOUND")
+    if not account.is_active:
+        return {"id": account.id, "active": False}
+    account.is_active = False
+    await write_audit(db, current_user, "DEACTIVATE_PATIENT", "USER", account.id,
+                      {"email": account.email})
+    await db.commit()
+    return {"id": account.id, "active": False}
+
+
+@router.get("/admin/audit-logs")
+async def list_audit_logs(
+    current_user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+    page: int = Query(1, ge=1), limit: int = Query(50, ge=1, le=100),
+):
+    await require_stored_admin(current_user, db)
+    total = await db.scalar(select(func.count()).select_from(AuditLog))
+    rows = (await db.execute(select(AuditLog).order_by(AuditLog.created_at.desc(), AuditLog.id)
+                             .offset((page - 1) * limit).limit(limit))).scalars().all()
+    return {"items": [AuditLogView.model_validate(row).model_dump(mode="json") for row in rows],
+            "total": total or 0, "page": page, "limit": limit}
+
+
+@internal_router.post("/internal/audit")
+async def internal_audit(body: InternalAuditWrite, db: AsyncSession = Depends(get_db)):
+    entry = AuditLog(**body.model_dump())
+    db.add(entry)
+    await db.commit()
+    return {"id": entry.id}
 
 
 @router.post("/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -159,7 +262,7 @@ async def login(body: LoginRequest, db: AsyncSession = Depends(get_db)):
 
     # 2. Kiểm tra tài khoản và mật khẩu
     # Trả về cùng thông báo lỗi 401 để tránh lộ thông tin email nào đã tồn tại trong hệ thống (Quy định SRS FR-1.4)
-    if not user or not verify_password(body.password, user.hashed_password):
+    if not user or not user.is_active or not verify_password(body.password, user.hashed_password):
         raise AppException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Email hoặc mật khẩu không chính xác",
@@ -201,7 +304,7 @@ async def get_me(
     result = await db.execute(stmt)
     user = result.scalar_one_or_none()
 
-    if not user:
+    if not user or not user.is_active:
         raise AppException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Không tìm thấy người dùng",

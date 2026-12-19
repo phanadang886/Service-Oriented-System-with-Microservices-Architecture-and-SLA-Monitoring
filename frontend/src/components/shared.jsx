@@ -31,6 +31,17 @@ export function timeLabel(iso) {
   return new Date(iso).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit', timeZone: CLINIC_TIME_ZONE });
 }
 
+export function maskDateText(value) {
+  const raw = String(value || '').trim();
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  // Dán ngày ISO (từ ô chọn ngày) thì đổi sang thứ tự ngày/tháng/năm.
+  const source = iso ? `${iso[3]}${iso[2]}${iso[1]}` : raw;
+  const digits = source.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}/${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4)}`;
+}
+
 export function clinicDateKey(timestamp = Date.now()) {
   return clinicDate.format(new Date(timestamp));
 }

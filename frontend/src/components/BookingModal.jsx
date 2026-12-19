@@ -1,5 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { bookAppointment, fetchBranches, fetchDoctorSlots, fetchSlotCapacities } from '../api';
+import { bookAppointment, fetchBranches, fetchDoctorSlots, fetchSlotCapacities, rescheduleAppointment } from '../api';
 import Dialog from './Dialog';
 import { Notice, appointmentCode, catalogDatesFor, clinicDateKey, formatPrice, timeLabel } from './shared';
 
@@ -11,7 +11,7 @@ const SLOT_ERRORS = {
   SLOT_NOT_FOUND: { title: 'Khung giờ không còn trong lịch', message: 'Chọn khung giờ khác sau khi danh sách cập nhật.' },
 };
 
-export default function BookingModal({ doctor, initialDate = '', isOpen, onClose, user, onOpenAuth, onViewAppointments }) {
+export default function BookingModal({ doctor, initialDate = '', isOpen, onClose, user, onOpenAuth, onViewAppointments, rescheduleId = null }) {
   const today = clinicDateKey();
   const [date, setDate] = useState(initialDate || null);
   const [branchId, setBranchId] = useState('');
@@ -141,7 +141,9 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
     setSaving(true);
     setError(null);
     try {
-      const created = await bookAppointment(doctor.id, selected.id, note.trim());
+      const created = rescheduleId
+        ? await rescheduleAppointment(rescheduleId, doctor.id, selected.id)
+        : await bookAppointment(doctor.id, selected.id, note.trim());
       lockSlot(selected.id, 'Đã đặt');
       setSuccess({ id: created.id, date: clinicDateKey(created.slot?.start_time || selected.start_time),
         time: slotLabel(selected), branch: created.branch?.name || selected.branch?.name });
@@ -154,6 +156,10 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
       } else if (err.status === 401) {
         setError({ title: 'Phiên đăng nhập đã hết hạn', message: 'Đăng nhập lại để tiếp tục đặt lịch.' });
         openAuth();
+      } else if (err.code === 'ALREADY_CHECKED_IN') {
+        setError({ title: 'Lịch đã được tiếp đón', message: 'Lịch này không còn đủ điều kiện để đổi. Hãy tải lại danh sách lịch hẹn.' });
+      } else if (err.code === 'ALREADY_CANCELLED') {
+        setError({ title: 'Lịch đã bị hủy', message: 'Lịch này không còn đủ điều kiện để đổi.' });
       } else {
         setError({ title: 'Chưa đặt được lịch', message: 'Kiểm tra kết nối rồi thử lại.' });
       }
@@ -167,7 +173,7 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
   const doctorName = [doctor.title, doctor.full_name].filter(Boolean).join(' ');
 
   return (
-    <Dialog open={isOpen} variant="booking" title="Đặt lịch khám" onClose={onClose} busy={saving}
+    <Dialog open={isOpen} variant="booking" title={rescheduleId ? 'Đổi lịch khám' : 'Đặt lịch khám'} onClose={onClose} busy={saving}
       subtitle={success ? 'Lịch hẹn đã được xác nhận.' : 'Chọn ngày và khung giờ thuận tiện.'}>
       <div className="booking-doctor">
         <div>
@@ -178,7 +184,7 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
       </div>
       {success ? (
         <div className="dialog__body">
-          <Notice tone="ok" title={`Đặt lịch thành công · Mã ${appointmentCode(success.id)}`}>
+          <Notice tone="ok" title={`${rescheduleId ? 'Đổi lịch thành công' : 'Đặt lịch thành công'} · Mã ${appointmentCode(success.id)}`}>
             {displayDate(success.date)} · {success.time}{success.branch && ` · ${success.branch}`}. Xem lại thông tin trong mục “Lịch của tôi”.
           </Notice>
           <div className="dialog__actions">
@@ -263,7 +269,7 @@ export default function BookingModal({ doctor, initialDate = '', isOpen, onClose
             <div><strong>{summary}</strong>{selected?.branch && <p>{selected.branch.name}</p>}<p>Phí khám: {price}</p></div>
             {user ? (
               <button ref={action} className="btn btn--primary" type="submit" disabled={saving || loading || !selected || Boolean(loadError)}>
-                {saving ? 'Đang giữ chỗ…' : 'Xác nhận đặt lịch'}
+                {saving ? 'Đang giữ chỗ…' : (rescheduleId ? 'Xác nhận đổi lịch' : 'Xác nhận đặt lịch')}
               </button>
             ) : (
               <button ref={action} className="btn btn--primary" type="button" onClick={openAuth}>Đăng nhập để đặt</button>

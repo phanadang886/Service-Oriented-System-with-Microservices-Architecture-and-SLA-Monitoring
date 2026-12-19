@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import ensure_current_admin, valid_doctor_accounts
+from services.catalog.app.doctor_accounts import ensure_current_staff, record_audit, valid_doctor_accounts
 from services.catalog.app.models import Doctor, DoctorQuestion, DoctorQuestionReply
 from services.common.auth import require_role
 from services.common.errors import AppException
@@ -22,8 +22,8 @@ from services.common.schemas import CurrentUser, PaginationResponse
 router = APIRouter(prefix="/api/catalog/questions", tags=["Doctor questions"])
 DB = Annotated[AsyncSession, Depends(get_db)]
 Patient = Annotated[CurrentUser, Depends(require_role(["PATIENT"], complete_profile=True))]
-StaffUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR", "ADMIN"], complete_profile=True))]
-Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN"], complete_profile=True))]
+StaffUser = Annotated[CurrentUser, Depends(require_role(["DOCTOR", "ADMIN", "RECEPTIONIST"], complete_profile=True))]
+Participant = Annotated[CurrentUser, Depends(require_role(["PATIENT", "DOCTOR", "ADMIN", "RECEPTIONIST"], complete_profile=True))]
 
 
 class QuestionCreate(BaseModel):
@@ -122,8 +122,8 @@ def thread_query():
 @router.get("", response_model=PaginationResponse[QuestionView], response_model_exclude_none=True)
 async def list_questions(request: Request, user: Participant, db: DB, page: int = Query(1, ge=1, le=1000000),
                          limit: int = Query(20, ge=1, le=100)):
-    if user.role == "ADMIN":
-        await ensure_current_admin(request, user)
+    if user.role in ("ADMIN", "RECEPTIONIST"):
+        await ensure_current_staff(request, user)
     if user.role == "PATIENT":
         filters = (DoctorQuestion.patient_id == user.id,)
     elif user.role == "DOCTOR":
@@ -137,7 +137,7 @@ async def list_questions(request: Request, user: Participant, db: DB, page: int 
     replies = await replies_for(db, [question.id for question, _ in rows])
     return {
         "items": [
-            view(question, name, include_patient=user.role == "ADMIN", replies=replies.get(question.id))
+            view(question, name, include_patient=user.role in ("ADMIN", "RECEPTIONIST"), replies=replies.get(question.id))
             for question, name in rows
         ],
         "total": total, "page": page, "limit": limit,
@@ -190,8 +190,8 @@ async def create_question(body: QuestionCreate, user: Patient, db: DB, request: 
 
 @router.put("/{question_id}/answer", response_model=QuestionView, response_model_exclude_none=True)
 async def answer_question(question_id: UUID, body: AnswerWrite, request: Request, user: StaffUser, db: DB):
-    if user.role == "ADMIN":
-        await ensure_current_admin(request, user)
+    if user.role in ("ADMIN", "RECEPTIONIST"):
+        await ensure_current_staff(request, user)
     owned = thread_query().where(DoctorQuestion.id == str(question_id))
     if user.role == "DOCTOR":
         owned = owned.where(*doctor_inbox(user.id))
@@ -217,14 +217,16 @@ async def answer_question(question_id: UUID, body: AnswerWrite, request: Request
     if question.answer != body.answer:
         raise AppException(409, "Câu hỏi đã được trả lời", "QUESTION_ALREADY_ANSWERED")
     await db.commit()
+    if user.role in ("ADMIN", "RECEPTIONIST"):
+        await record_audit(request, user, "ANSWER_QUESTION", "QUESTION", question.id, {})
     replies = await replies_for(db, [question.id])
-    return view(question, doctor_name, include_patient=user.role == "ADMIN", replies=replies.get(question.id))
+    return view(question, doctor_name, include_patient=user.role in ("ADMIN", "RECEPTIONIST"), replies=replies.get(question.id))
 
 
 @router.post("/{question_id}/replies", response_model=QuestionView, response_model_exclude_none=True)
 async def add_reply(question_id: UUID, body: ReplyWrite, request: Request, user: StaffUser, db: DB):
-    if user.role == "ADMIN":
-        await ensure_current_admin(request, user)
+    if user.role in ("ADMIN", "RECEPTIONIST"):
+        await ensure_current_staff(request, user)
     owned = thread_query().where(DoctorQuestion.id == str(question_id))
     if user.role == "DOCTOR":
         owned = owned.where(*doctor_inbox(user.id))
@@ -246,5 +248,7 @@ async def add_reply(question_id: UUID, body: ReplyWrite, request: Request, user:
     question.answer = body.body
     question.answered_at = now
     await db.commit()
+    if user.role in ("ADMIN", "RECEPTIONIST"):
+        await record_audit(request, user, "REPLY_QUESTION", "QUESTION", question.id, {})
     replies = await replies_for(db, [question.id])
-    return view(question, doctor_name, include_patient=user.role == "ADMIN", replies=replies.get(question.id))
+    return view(question, doctor_name, include_patient=user.role in ("ADMIN", "RECEPTIONIST"), replies=replies.get(question.id))

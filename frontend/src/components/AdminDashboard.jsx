@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   adminBookAppointment,
+  adminBookPeriodicAppointment,
   adminCancelAppointment,
   adminRescheduleAppointment,
   assignPatientRequest,
@@ -10,12 +11,16 @@ import {
   fetchAdminPatients,
   fetchAdminQuestions,
   fetchDoctorSlots,
+  fetchPeriodicSlots,
+  fetchDepartments,
+  fetchBranches,
   fetchDoctors,
   resolveAdminQuestion,
   resolveAdminRequest,
   sendReply as sendReplyApi,
 } from '../api';
 import { Notice, SkeletonRows, clinicDateKey, timeLabel } from './shared';
+import AdminManagement from './AdminManagement';
 
 function displayDate(value) {
   if (!value) return 'Chưa cập nhật';
@@ -54,6 +59,13 @@ function PatientFacts({ patient }) {
 }
 
 export default function AdminDashboard({ user, tab }) {
+  if (tab === 'manage') {
+    return user?.role === 'ADMIN' ? <AdminManagement /> : null;
+  }
+  return <AdminInbox user={user} tab={tab} />;
+}
+
+function AdminInbox({ user, tab }) {
   const [filters, setFilters] = useState({ q: '', from: '', to: '' });
   const [applied, setApplied] = useState({ q: '', from: '', to: '' });
   const [tickets, setTickets] = useState([]);
@@ -70,12 +82,17 @@ export default function AdminDashboard({ user, tab }) {
   const [flash, setFlash] = useState('');
   const [answer, setAnswer] = useState('');
   const [assignment, setAssignment] = useState('');
-  const [book, setBook] = useState({ doctor: '', date: '', slot: '' });
+  const [departments, setDepartments] = useState([]);
+  const [branches, setBranches] = useState([]);
+  const [book, setBook] = useState({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
   const [bookSlots, setBookSlots] = useState([]);
   const [reschedule, setReschedule] = useState(null);
+  const detailRef = useRef(null);
 
   useEffect(() => {
     fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => {});
+    fetchDepartments(1, 100).then(data => setDepartments(data.items || [])).catch(() => {});
+    fetchBranches(1).then(data => setBranches(data.items || [])).catch(() => {});
   }, []);
 
   const loadTickets = useCallback(async () => {
@@ -108,6 +125,16 @@ export default function AdminDashboard({ user, tab }) {
   }, [tab, applied]);
 
   useEffect(() => { loadTickets(); }, [loadTickets]);
+
+  const selectedKey = selected
+    ? `${selected.patientId}:${selected.ticket?.kind || ''}:${selected.ticket?.id || ''}`
+    : '';
+
+  // Cuộn nhẹ để chi tiết ngay dưới task vừa chọn nằm gọn trong màn hình mà không nhảy khỏi task.
+  useEffect(() => {
+    if (!selectedKey) return;
+    detailRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, [selectedKey]);
 
   useEffect(() => {
     setSelected(null);
@@ -153,7 +180,7 @@ export default function AdminDashboard({ user, tab }) {
     setDetail(null);
     setAnswer('');
     setAssignment(ticket?.kind === 'request' ? (ticket.raw.doctor_id || '') : '');
-    setBook({ doctor: '', date: '', slot: '' });
+    setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
     setBookSlots([]);
     setReschedule(null);
     setDetailLoading(true);
@@ -205,9 +232,10 @@ export default function AdminDashboard({ user, tab }) {
         await sendReplyApi(selected.ticket.id, answer.trim());
         setAnswer('');
       }
-      if (book.doctor && book.date && book.slot) {
-        await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
-        setBook({ doctor: '', date: '', slot: '' });
+      if (book.slot && (book.mode === 'normal' || (book.doctor && book.date))) {
+        if (book.mode === 'normal') await adminBookPeriodicAppointment(selected.patientId, book.slot, book.branch, book.department);
+        else await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Nhân viên đặt lịch hộ');
+        setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
         setBookSlots([]);
       }
       if (selected.ticket.kind === 'question') await resolveAdminQuestion(selected.ticket.id, true);
@@ -273,15 +301,33 @@ export default function AdminDashboard({ user, tab }) {
     }
   }
 
+  async function loadPeriodicSuggestions(date, branch, department) {
+    if (!date) { setBook(current => ({ ...current, suggestions: [], slot: '' })); setBookSlots([]); return; }
+    try {
+      const data = await fetchPeriodicSlots(date, branch, undefined, department);
+      const suggestions = data.items || [];
+      setBook(current => ({ ...current, suggestions, slot: '' }));
+      setBookSlots(suggestions.map(item => ({ id: item.start_time, start_time: item.start_time, branch: { name: `${item.suggested_doctor_name || 'Hệ thống tự phân công'} · còn ${item.available}` } })));
+    } catch (err) {
+      setBook(current => ({ ...current, suggestions: [], slot: '' }));
+      setBookSlots([]);
+      setError(err.detail || 'Không tải được khung giờ gợi ý.');
+    }
+  }
+
   async function bookForPatient(event) {
     event.preventDefault();
-    if (!selected || !book.doctor || !book.slot || busy) return;
+    if (!selected || !book.slot || busy || (book.mode === 'requested' && !book.doctor)) return;
     setBusy('book');
     setError('');
     try {
-      await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
-      setFlash('Đã đặt lịch hộ bệnh nhân.');
-      setBook({ doctor: '', date: '', slot: '' });
+      const created = book.mode === 'normal'
+        ? await adminBookPeriodicAppointment(selected.patientId, book.slot, book.branch, book.department)
+        : await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Nhân viên đặt lịch hộ');
+      setFlash(book.mode === 'normal'
+        ? `Đã xác nhận lịch khám thông thường. Hệ thống phân bác sĩ ${created.doctor_name || 'phù hợp'} còn công suất.`
+        : 'Đã đặt lịch theo yêu cầu cho bệnh nhân.');
+      setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
       setBookSlots([]);
       await reloadAppointments();
     } catch (err) {
@@ -327,6 +373,167 @@ export default function AdminDashboard({ user, tab }) {
   const patient = detail?.patient;
   const appointments = detail?.appointments || [];
 
+  const detailPanel = selected ? (
+    <section className="admin-detail" aria-live="polite" ref={detailRef}>
+      <div className="admin-detail__head">
+        <h2>{selected.ticket ? (selected.ticket.kind === 'question' ? 'Tin nhắn hỏi tư vấn' : 'Yêu cầu khám') : 'Hồ sơ bệnh nhân'}</h2>
+        <button className="btn btn--quiet btn--sm" type="button" onClick={() => { setSelected(null); setDetail(null); }}>Đóng</button>
+      </div>
+      {detailLoading ? <SkeletonRows rows={3} label="Đang tải hồ sơ" /> : (
+        <>
+          <PatientFacts patient={patient} />
+          {ticket && (
+            <div className="admin-detail__message">
+              <p className="field__hint">{when(ticket.created_at)}</p>
+              <p>{ticket.body}</p>
+              {ticket.kind === 'question' && (
+                <>
+                  {(ticket.raw.replies || []).map(reply => (
+                    <div className="question-reply" key={reply.id}>
+                      <strong>{reply.author_role === 'ADMIN' ? 'Bệnh viện' : 'Bác sĩ'} · {when(reply.created_at)}</strong>
+                      <p>{reply.body}</p>
+                    </div>
+                  ))}
+                  {!(ticket.raw.replies || []).length && ticket.raw.answer && (
+                    <div className="question-reply"><strong>Phản hồi</strong><p>{ticket.raw.answer}</p></div>
+                  )}
+                  <div className="admin-question__reply">
+                    <textarea className="textarea" rows={3} placeholder="Nhập phản hồi cho người bệnh"
+                      value={answer} onChange={event => setAnswer(event.target.value)} />
+                    <button className="btn btn--primary btn--sm" type="button" disabled={answer.trim().length < 2 || busy === 'reply'} onClick={sendReply}>
+                      {busy === 'reply' ? 'Đang gửi…' : 'Gửi phản hồi'}
+                    </button>
+                  </div>
+                </>
+              )}
+              {ticket.kind === 'request' && (
+                <div className="admin-request__assign">
+                  <select className="select" value={assignment} onChange={event => setAssignment(event.target.value)}>
+                    <option value="">Chọn bác sĩ phân công</option>
+                    {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
+                  </select>
+                  <button className="btn btn--primary" type="button" disabled={!assignment || busy === 'assign'} onClick={assignDoctor}>
+                    {busy === 'assign' ? 'Đang lưu…' : 'Phân công'}
+                  </button>
+                </div>
+              )}
+
+            </div>
+          )}
+
+          <h3>Lịch hẹn</h3>
+          <div className="admin-request-list">
+            {!appointments.length && <div className="empty"><p>Bệnh nhân chưa có lịch hẹn.</p></div>}
+            {appointments.map(item => (
+              <article className="admin-request" key={item.id}>
+                <div className="admin-request__head">
+                  <div><h4>{appointmentWhen(item)}</h4><p className="field__hint">{item.doctor_name || 'Bác sĩ'} · {item.branch?.name || 'Chưa gắn chi nhánh'}</p></div>
+                  <span className={`badge badge--${item.status === 'CONFIRMED' ? 'confirmed' : 'pending'}`}>{statusLabel(item)}</span>
+                </div>
+                {item.status === 'CONFIRMED' && !item.checked_in_at && (
+                  <div className="feature-actions">
+                    <button className="btn btn--secondary btn--sm" type="button" onClick={() => {
+                      setReschedule({ appointmentId: item.id, doctor: item.doctor_id || '', date: '', slot: '', slots: [] });
+                    }}>Đổi lịch</button>
+                    <button className="btn btn--secondary btn--sm" type="button" disabled={busy === `cancel:${item.id}`} onClick={() => cancelAppointment(item)}>
+                      {busy === `cancel:${item.id}` ? 'Đang hủy…' : 'Hủy lịch'}
+                    </button>
+                  </div>
+                )}
+                {reschedule?.appointmentId === item.id && (
+                  <form className="feature-form" onSubmit={submitReschedule}>
+                    <label className="field"><span className="field__label">Bác sĩ</span>
+                      <select className="select" required value={reschedule.doctor} onChange={event => {
+                        const next = { ...reschedule, doctor: event.target.value, slot: '', slots: [] };
+                        setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
+                      }}>
+                        <option value="">Chọn bác sĩ</option>
+                        {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name}</option>)}
+                      </select>
+                    </label>
+                    <label className="field"><span className="field__label">Ngày khám</span>
+                      <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={reschedule.date} onChange={event => {
+                        const next = { ...reschedule, date: event.target.value, slot: '', slots: [] };
+                        setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
+                      }} />
+                    </label>
+                    <label className="field"><span className="field__label">Khung giờ</span>
+                      <select className="select" required value={reschedule.slot} onChange={event => setReschedule({ ...reschedule, slot: event.target.value })} disabled={!reschedule.slots.length}>
+                        <option value="">{reschedule.slots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
+                        {reschedule.slots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
+                      </select>
+                    </label>
+                    <div className="feature-actions">
+                      <button className="btn btn--primary btn--sm" type="submit" disabled={!reschedule.slot || busy === 'reschedule'}>{busy === 'reschedule' ? 'Đang lưu…' : 'Lưu lịch mới'}</button>
+                      <button className="btn btn--secondary btn--sm" type="button" onClick={() => setReschedule(null)}>Hủy</button>
+                    </div>
+                  </form>
+                )}
+              </article>
+            ))}
+          </div>
+
+          <h3>Đặt lịch mới</h3>
+          <form className="feature-form" onSubmit={bookForPatient}>
+            <label className="field"><span className="field__label">Hình thức khám</span>
+              <select className="select" value={book.mode} onChange={event => {
+                const mode = event.target.value;
+                setBook({ ...book, mode, doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
+                setBookSlots([]);
+              }}>
+                <option value="normal">Khám thông thường · hệ thống gợi ý</option>
+                <option value="requested">Khám theo yêu cầu · chọn bác sĩ</option>
+              </select>
+            </label>
+            {book.mode === 'normal' && <>
+              <label className="field"><span className="field__label">Chuyên khoa (tùy chọn)</span>
+                <select className="select" value={book.department} onChange={event => { const department = event.target.value; setBook({ ...book, department, slot: '', suggestions: [] }); loadPeriodicSuggestions(book.date, book.branch, department); }}>
+                  <option value="">Tất cả chuyên khoa</option>
+                  {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+              <label className="field"><span className="field__label">Chi nhánh</span>
+                <select className="select" value={book.branch} onChange={event => { const branch = event.target.value; setBook({ ...book, branch, slot: '', suggestions: [] }); loadPeriodicSuggestions(book.date, branch, book.department); }}>
+                  <option value="">Tất cả chi nhánh</option>
+                  {branches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+            </>}
+            {book.mode === 'requested' && <label className="field"><span className="field__label">Bác sĩ</span>
+              <select className="select" required={book.mode === 'requested'} value={book.doctor} onChange={event => {
+                const next = { ...book, doctor: event.target.value, slot: '' };
+                setBook(next); if (next.mode === 'normal' && !next.doctor) loadPeriodicSuggestions(next.date, next.branch, next.department); else loadSlots(next.doctor, next.date, 'book');
+              }}>
+                <option value="">Chọn bác sĩ</option>
+                {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
+              </select>
+            </label>}
+            <label className="field"><span className="field__label">Ngày khám</span>
+              <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={book.date} onChange={event => {
+                const next = { ...book, date: event.target.value, slot: '' };
+                setBook(next); if (next.mode === 'normal') loadPeriodicSuggestions(next.date, next.branch, next.department); else loadSlots(next.doctor, next.date, 'book');
+              }} />
+            </label>
+            <label className="field"><span className="field__label">Khung giờ</span>
+              <select className="select" required value={book.slot} onChange={event => setBook({ ...book, slot: event.target.value })} disabled={book.mode === 'normal' ? !book.suggestions.length : !bookSlots.length}>
+                <option value="">{bookSlots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
+                {bookSlots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)}{book.mode === 'normal' ? '' : ` · ${slot.branch?.name || 'Chi nhánh chính'}`}</option>)}
+              </select>
+            </label>
+            <button className="btn btn--primary" type="submit" disabled={!book.slot || busy === 'book'}>{busy === 'book' ? 'Đang đặt…' : 'Đặt lịch hộ'}</button>
+          </form>
+          {ticket && (
+            <div className="admin-detail__actions">
+              {ticket.resolved_at
+                ? <button className="btn btn--secondary" type="button" disabled={busy === 'resolve'} onClick={() => setResolved(false)}>Mở lại yêu cầu</button>
+                : <button className="btn btn--primary" type="button" disabled={busy === 'process'} onClick={processResolved}>{busy === 'process' ? 'Đang xử lý…' : 'Đã xử lý yêu cầu'}</button>}
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  ) : null;
+
   return (
     <div className="shell page-block admin-page">
       <header className="page-head admin-page__head">
@@ -365,173 +572,52 @@ export default function AdminDashboard({ user, tab }) {
       {tab !== 'patients' && (loading ? <SkeletonRows rows={4} label="Đang tải yêu cầu" /> : (
         <div className="admin-inbox">
           {!tickets.length && <div className="empty"><p>{tab === 'pending' ? 'Chưa có yêu cầu đang chờ xử lý.' : 'Chưa có yêu cầu đã xử lý.'}</p></div>}
-          {tickets.map(item => (
-            <button type="button" key={`${item.kind}-${item.id}`}
-              className={selected?.ticket?.kind === item.kind && selected?.ticket?.id === item.id ? 'admin-ticket admin-ticket--selected' : 'admin-ticket'}
-              onClick={() => toggleCustomer({ patientId: item.patient_id, ticket: item })}>
-              <span className="admin-ticket__avatar" aria-hidden="true">{(item.patient_name || 'B').slice(0, 1).toUpperCase()}</span>
-              <span className="admin-ticket__body">
-                <strong>{item.patient_name || 'Bệnh nhân'}</strong>
-                <span className="admin-ticket__meta">{item.kind === 'question' ? 'Hỏi tư vấn' : 'Yêu cầu khám'} · {when(item.created_at)}</span>
-                <span className="admin-ticket__preview">{item.body}</span>
-              </span>
-              <span className={`badge ${item.kind === 'question' ? (item.raw.answer ? 'badge--confirmed' : 'badge--pending') : (item.raw.status === 'ASSIGNED' ? 'badge--confirmed' : 'badge--pending')}`}>
-                {item.kind === 'question'
-                  ? (item.raw.answer ? 'Đã trả lời' : 'Chưa trả lời')
-                  : (item.raw.status === 'ASSIGNED' ? 'Đã phân công' : 'Chờ phân công')}
-              </span>
-            </button>
-          ))}
+          {tickets.map(item => {
+            const isSelected = selected?.ticket?.kind === item.kind && selected?.ticket?.id === item.id;
+            return (
+              <div className={isSelected ? 'admin-ticket-item admin-ticket-item--open' : 'admin-ticket-item'} key={`${item.kind}-${item.id}`}>
+                <button type="button"
+                  aria-expanded={isSelected}
+                  className={isSelected ? 'admin-ticket admin-ticket--selected' : 'admin-ticket'}
+                  onClick={() => toggleCustomer({ patientId: item.patient_id, ticket: item })}>
+                  <span className="admin-ticket__avatar" aria-hidden="true">{(item.patient_name || 'B').slice(0, 1).toUpperCase()}</span>
+                  <span className="admin-ticket__body">
+                    <strong>{item.patient_name || 'Bệnh nhân'}</strong>
+                    <span className="admin-ticket__meta">{item.kind === 'question' ? 'Hỏi tư vấn' : 'Yêu cầu khám'} · {when(item.created_at)}</span>
+                    <span className="admin-ticket__preview">{item.body}</span>
+                  </span>
+                  <span className={`badge ${item.kind === 'question' ? (item.raw.answer ? 'badge--confirmed' : 'badge--pending') : (item.raw.status === 'ASSIGNED' ? 'badge--confirmed' : 'badge--pending')}`}>
+                    {item.kind === 'question'
+                      ? (item.raw.answer ? 'Đã trả lời' : 'Chưa trả lời')
+                      : (item.raw.status === 'ASSIGNED' ? 'Đã phân công' : 'Chờ phân công')}
+                  </span>
+                </button>
+                {isSelected && detailPanel}
+              </div>
+            );
+          })}
         </div>
       ))}
 
       {tab === 'patients' && (
         <div className="admin-inbox">
           {patientsSearched && !patients.length && <div className="empty"><p>Không tìm thấy bệnh nhân phù hợp.</p></div>}
-          {patients.map(item => (
-            <button type="button" key={item.id} className="admin-ticket" onClick={() => toggleCustomer({ patientId: item.id })}>
-              <span className="admin-ticket__avatar" aria-hidden="true">{(item.full_name || 'B').slice(0, 1).toUpperCase()}</span>
-              <span className="admin-ticket__body"><strong>{item.full_name}</strong><span className="admin-ticket__meta">{item.email}</span></span>
-            </button>
-          ))}
-        </div>
-      )}
-
-      {selected && (
-        <section className="admin-detail" aria-live="polite">
-          <div className="admin-detail__head">
-            <h2>{selected.ticket ? (selected.ticket.kind === 'question' ? 'Tin nhắn hỏi tư vấn' : 'Yêu cầu khám') : 'Hồ sơ bệnh nhân'}</h2>
-            <button className="btn btn--quiet btn--sm" type="button" onClick={() => { setSelected(null); setDetail(null); }}>Đóng</button>
-          </div>
-          {detailLoading ? <SkeletonRows rows={3} label="Đang tải hồ sơ" /> : (
-            <>
-              <PatientFacts patient={patient} />
-              {ticket && (
-                <div className="admin-detail__message">
-                  <p className="field__hint">{when(ticket.created_at)}</p>
-                  <p>{ticket.body}</p>
-                  {ticket.kind === 'question' && (
-                    <>
-                      {(ticket.raw.replies || []).map(reply => (
-                        <div className="question-reply" key={reply.id}>
-                          <strong>{reply.author_role === 'ADMIN' ? 'Bệnh viện' : 'Bác sĩ'} · {when(reply.created_at)}</strong>
-                          <p>{reply.body}</p>
-                        </div>
-                      ))}
-                      {!(ticket.raw.replies || []).length && ticket.raw.answer && (
-                        <div className="question-reply"><strong>Phản hồi</strong><p>{ticket.raw.answer}</p></div>
-                      )}
-                      <div className="admin-question__reply">
-                        <textarea className="textarea" rows={3} placeholder="Nhập phản hồi cho người bệnh"
-                          value={answer} onChange={event => setAnswer(event.target.value)} />
-                        <button className="btn btn--primary btn--sm" type="button" disabled={answer.trim().length < 2 || busy === 'reply'} onClick={sendReply}>
-                          {busy === 'reply' ? 'Đang gửi…' : 'Gửi phản hồi'}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                  {ticket.kind === 'request' && (
-                    <div className="admin-request__assign">
-                      <select className="select" value={assignment} onChange={event => setAssignment(event.target.value)}>
-                        <option value="">Chọn bác sĩ phân công</option>
-                        {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
-                      </select>
-                      <button className="btn btn--primary" type="button" disabled={!assignment || busy === 'assign'} onClick={assignDoctor}>
-                        {busy === 'assign' ? 'Đang lưu…' : 'Phân công'}
-                      </button>
-                    </div>
-                  )}
-
-                </div>
-              )}
-
-              <h3>Lịch hẹn</h3>
-              <div className="admin-request-list">
-                {!appointments.length && <div className="empty"><p>Bệnh nhân chưa có lịch hẹn.</p></div>}
-                {appointments.map(item => (
-                  <article className="admin-request" key={item.id}>
-                    <div className="admin-request__head">
-                      <div><h4>{appointmentWhen(item)}</h4><p className="field__hint">{item.doctor_name || 'Bác sĩ'} · {item.branch?.name || 'Chưa gắn chi nhánh'}</p></div>
-                      <span className={`badge badge--${item.status === 'CONFIRMED' ? 'confirmed' : 'pending'}`}>{statusLabel(item)}</span>
-                    </div>
-                    {item.status === 'CONFIRMED' && !item.checked_in_at && (
-                      <div className="feature-actions">
-                        <button className="btn btn--secondary btn--sm" type="button" onClick={() => {
-                          setReschedule({ appointmentId: item.id, doctor: item.doctor_id || '', date: '', slot: '', slots: [] });
-                        }}>Đổi lịch</button>
-                        <button className="btn btn--secondary btn--sm" type="button" disabled={busy === `cancel:${item.id}`} onClick={() => cancelAppointment(item)}>
-                          {busy === `cancel:${item.id}` ? 'Đang hủy…' : 'Hủy lịch'}
-                        </button>
-                      </div>
-                    )}
-                    {reschedule?.appointmentId === item.id && (
-                      <form className="feature-form" onSubmit={submitReschedule}>
-                        <label className="field"><span className="field__label">Bác sĩ</span>
-                          <select className="select" required value={reschedule.doctor} onChange={event => {
-                            const next = { ...reschedule, doctor: event.target.value, slot: '', slots: [] };
-                            setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
-                          }}>
-                            <option value="">Chọn bác sĩ</option>
-                            {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name}</option>)}
-                          </select>
-                        </label>
-                        <label className="field"><span className="field__label">Ngày khám</span>
-                          <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={reschedule.date} onChange={event => {
-                            const next = { ...reschedule, date: event.target.value, slot: '', slots: [] };
-                            setReschedule(next); loadSlots(next.doctor, next.date, 'reschedule');
-                          }} />
-                        </label>
-                        <label className="field"><span className="field__label">Khung giờ</span>
-                          <select className="select" required value={reschedule.slot} onChange={event => setReschedule({ ...reschedule, slot: event.target.value })} disabled={!reschedule.slots.length}>
-                            <option value="">{reschedule.slots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
-                            {reschedule.slots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
-                          </select>
-                        </label>
-                        <div className="feature-actions">
-                          <button className="btn btn--primary btn--sm" type="submit" disabled={!reschedule.slot || busy === 'reschedule'}>{busy === 'reschedule' ? 'Đang lưu…' : 'Lưu lịch mới'}</button>
-                          <button className="btn btn--secondary btn--sm" type="button" onClick={() => setReschedule(null)}>Hủy</button>
-                        </div>
-                      </form>
-                    )}
-                  </article>
-                ))}
+          {patients.map(item => {
+            const isSelected = !selected?.ticket && selected?.patientId === item.id;
+            return (
+              <div className={isSelected ? 'admin-ticket-item admin-ticket-item--open' : 'admin-ticket-item'} key={item.id}>
+                <button type="button"
+                  aria-expanded={isSelected}
+                  className={isSelected ? 'admin-ticket admin-ticket--selected' : 'admin-ticket'}
+                  onClick={() => toggleCustomer({ patientId: item.id })}>
+                  <span className="admin-ticket__avatar" aria-hidden="true">{(item.full_name || 'B').slice(0, 1).toUpperCase()}</span>
+                  <span className="admin-ticket__body"><strong>{item.full_name}</strong><span className="admin-ticket__meta">{item.email}</span></span>
+                </button>
+                {isSelected && detailPanel}
               </div>
-
-              <h3>Đặt lịch mới</h3>
-              <form className="feature-form" onSubmit={bookForPatient}>
-                <label className="field"><span className="field__label">Bác sĩ</span>
-                  <select className="select" required value={book.doctor} onChange={event => {
-                    const next = { ...book, doctor: event.target.value, slot: '' };
-                    setBook(next); loadSlots(next.doctor, next.date, 'book');
-                  }}>
-                    <option value="">Chọn bác sĩ</option>
-                    {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
-                  </select>
-                </label>
-                <label className="field"><span className="field__label">Ngày khám</span>
-                  <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={book.date} onChange={event => {
-                    const next = { ...book, date: event.target.value, slot: '' };
-                    setBook(next); loadSlots(next.doctor, next.date, 'book');
-                  }} />
-                </label>
-                <label className="field"><span className="field__label">Khung giờ</span>
-                  <select className="select" required value={book.slot} onChange={event => setBook({ ...book, slot: event.target.value })} disabled={!bookSlots.length}>
-                    <option value="">{bookSlots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
-                    {bookSlots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
-                  </select>
-                </label>
-                <button className="btn btn--primary" type="submit" disabled={!book.slot || busy === 'book'}>{busy === 'book' ? 'Đang đặt…' : 'Đặt lịch hộ'}</button>
-              </form>
-              {ticket && (
-                <div className="admin-detail__actions">
-                  {ticket.resolved_at
-                    ? <button className="btn btn--secondary" type="button" disabled={busy === 'resolve'} onClick={() => setResolved(false)}>Mở lại yêu cầu</button>
-                    : <button className="btn btn--primary" type="button" disabled={busy === 'process'} onClick={processResolved}>{busy === 'process' ? 'Đang xử lý…' : 'Đã xử lý yêu cầu'}</button>}
-                </div>
-              )}
-            </>
-          )}
-        </section>
+            );
+          })}
+        </div>
       )}
     </div>
   );

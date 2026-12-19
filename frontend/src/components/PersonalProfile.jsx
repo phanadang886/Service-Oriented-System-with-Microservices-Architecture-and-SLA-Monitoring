@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { getPersonalProfile, savePersonalProfile, updateProfile } from '../api';
 import { useResource } from './useResource';
-import { clinicDateKey, Notice, SkeletonRows } from './shared';
+import { clinicDateKey, maskDateText, Notice, SkeletonRows } from './shared';
 
 const ROLES = { PATIENT: 'Bệnh nhân', DOCTOR: 'Bác sĩ', ADMIN: 'Quản trị', RECEPTIONIST: 'Lễ tân' };
 const GENDERS = [['MALE', 'Nam'], ['FEMALE', 'Nữ'], ['OTHER', 'Khác'], ['PREFER_NOT_TO_SAY', 'Không muốn cung cấp']];
@@ -106,7 +106,7 @@ function PersonalForm({ profile, required, onUpdated, onOpenAuth }) {
             ) : name === 'date_of_birth' ? (
               <div className="date-input-wrap profile-date-input">
                 <input {...attributes} id={`profile-${name}`} className="input" required value={displayDate(values[name])}
-                  disabled={busy} onChange={event => { setValues({ ...values, [name]: event.target.value }); setSaved(false); }} />
+                  disabled={busy} onChange={event => { setValues({ ...values, [name]: maskDateText(event.target.value) }); setSaved(false); }} />
                 <span className="date-picker-icon" aria-hidden="true">▣</span>
                 <input type="date" className="date-picker-native" aria-label="Chọn ngày sinh" min="1900-01-01" max={clinicDateKey()}
                   value={dateForPicker(values[name])} disabled={busy}

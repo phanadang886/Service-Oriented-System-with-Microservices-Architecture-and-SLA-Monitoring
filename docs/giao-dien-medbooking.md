@@ -19,7 +19,8 @@ Mục tiêu là giúp người dùng so sánh bác sĩ, đọc phí khám và bi
 Ảnh BND Care giúp xác định các mục người dùng cần tìm. [BookingCare](https://bookingcare.vn/) là tham khảo về cách nhóm danh mục bác sĩ và phí khám. MedBooking giữ cấu trúc điều hướng web và dùng token Figma hiện có.
 
 - **Trang chủ:** lối tắt đặt lịch, hỏi bác sĩ, bảng giá, quy trình và lịch sắp tới; người chưa đăng nhập thấy lời mời đăng nhập thay cho lịch.
-- **Quản trị:** hàng đợi yêu cầu khám, phân công bác sĩ và hộp thư bệnh viện cho tài khoản `ADMIN`.
+- **Lễ tân (`RECEPTIONIST`):** hàng đợi yêu cầu khám, phân công bác sĩ, hộp thư bệnh viện, tra cứu bệnh nhân và tiếp đón theo chi nhánh.
+- **Quản trị (`ADMIN`):** kế thừa toàn bộ quyền lễ tân, đồng thời thêm/vô hiệu hóa bệnh nhân và bác sĩ, tạo tài khoản lễ tân và xem lịch sử hoạt động.
 - **Hồ sơ bác sĩ:** mở bằng tên bác sĩ trong danh sách. Hiện chức danh, chuyên khoa, mô tả khoa nếu có, phí khám, khung giờ mở gần nhất và điểm tổng hợp. Nút **Chọn lịch** mở luồng đặt lịch hiện tại. Hồ sơ thiếu thông tin chỉ hiện dữ liệu có nguồn.
 - **Bảng giá:** dùng danh mục Catalog, tìm theo tên hoặc lọc theo khoa. Giá VND là phí khám minh họa của từng bác sĩ, chưa gồm xét nghiệm và thuốc.
 - **Hỏi tư vấn:** hộp thư bất đồng bộ, gửi câu hỏi về lịch khám, chi phí và chuẩn bị trước buổi khám để bệnh viện tiếp nhận và phản hồi sau. Bệnh nhân có thể gửi thẳng cho bệnh viện hoặc chọn bác sĩ đang mở hộp thư; tài khoản bác sĩ liên kết hoặc quản trị viên bệnh viện trả lời trong hộp thư. Có trạng thái **Đang chờ bệnh viện phản hồi/Đã trả lời**, tự làm mới định kỳ, phân trang và tải lại. Không nhập dữ liệu sức khỏe nhạy cảm.
@@ -35,7 +36,7 @@ Mục tiêu là giúp người dùng so sánh bác sĩ, đọc phí khám và bi
 
 ### Đăng ký và tài khoản nội bộ
 - Giao diện đăng ký công khai chỉ tạo tài khoản bệnh nhân, không cho chọn vai trò.
-- Tài khoản `DOCTOR`, `ADMIN` và `RECEPTIONIST` do quản trị viên hoặc script demo cấp; không tự đăng ký qua giao diện.
+- Tài khoản `DOCTOR`, `ADMIN` và `RECEPTIONIST` do quản trị viên hoặc script demo cấp; không tự đăng ký qua giao diện. `ADMIN` là vai trò quản trị đầy đủ; `RECEPTIONIST` là vai trò lễ tân kế thừa nghiệp vụ tiếp nhận cũ.
 
 ### Chi nhánh và tiếp đón
 

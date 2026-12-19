@@ -47,3 +47,6 @@ load/.locust*.out
 load/.locust*.err
 
 .opencode
+
+# Local archive may contain credentials and test data.
+/medbooking.zip
