@@ -74,11 +74,15 @@ class ScheduleSlots(BaseModel):
     has_more: bool
 
 
-async def periodic_catalog_slots(request: Request, day: date, branch_id: UUID | None) -> PeriodicSlotList:
+async def periodic_catalog_slots(
+    request: Request, day: date, branch_id: UUID | None, department_id: UUID | None = None,
+) -> PeriodicSlotList:
     base = os.getenv("CATALOG_INTERNAL_URL", "http://catalog-service:8002").rstrip("/")
     params = {"date": day.isoformat()}
     if branch_id is not None:
         params["branch_id"] = str(branch_id)
+    if department_id is not None:
+        params["department_id"] = str(department_id)
     return await upstream(
         request, base, "/internal/booking/periodic/slots", PeriodicSlotList,
         params=params, not_found=("Không có khung giờ khám định kỳ", "PERIODIC_SLOT_UNAVAILABLE"),

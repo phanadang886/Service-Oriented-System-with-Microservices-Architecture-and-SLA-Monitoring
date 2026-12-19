@@ -7,7 +7,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.exc import IntegrityError
 
 from services.catalog.app.database import get_db
-from services.catalog.app.doctor_accounts import ensure_current_admin, valid_doctor_accounts
+from services.catalog.app.doctor_accounts import ensure_current_admin, record_audit, valid_doctor_accounts
 from services.catalog.app.models import Branch, DEFAULT_BRANCH_ID, Department, Doctor, TimeSlot
 from services.catalog.app.schemas import (
     DepartmentOut, DepartmentCreate,
@@ -89,6 +89,7 @@ async def list_departments(
 @router.post("/departments", response_model=DepartmentOut, status_code=status.HTTP_201_CREATED)
 async def create_department(
     body: DepartmentCreate,
+    request: Request,
     current_user: CurrentUser = Depends(require_role(["ADMIN"])),
     db: AsyncSession = Depends(get_db)
 ):
@@ -200,6 +201,7 @@ async def doctor_profile(doctor_id: str, request: Request, db: AsyncSession = De
 @router.post("/doctors", response_model=DoctorOut, status_code=status.HTTP_201_CREATED)
 async def create_doctor(
     body: DoctorCreate,
+    request: Request,
     current_user: CurrentUser = Depends(require_role(["ADMIN"])),
     db: AsyncSession = Depends(get_db)
 ):
@@ -226,6 +228,8 @@ async def create_doctor(
 
     await invalidate_catalog_cache("catalog:doctors:*")
 
+    await record_audit(request, current_user, "CREATE_DOCTOR", "DOCTOR", doctor.id,
+                       {"full_name": doctor.full_name, "department_id": doctor.department_id})
     return {
         "id": doctor.id,
         "full_name": doctor.full_name,
@@ -236,6 +240,26 @@ async def create_doctor(
         },
         "price": doctor.price
     }
+
+
+@router.delete("/admin/doctors/{doctor_id}")
+async def deactivate_doctor(
+    doctor_id: str,
+    request: Request,
+    current_user: CurrentUser = Depends(require_role(["ADMIN"])),
+    db: AsyncSession = Depends(get_db),
+):
+    doctor = await db.scalar(select(Doctor).where(Doctor.id == doctor_id))
+    if doctor is None:
+        raise AppException(404, "Không tìm thấy bác sĩ", "DOCTOR_NOT_FOUND")
+    if not doctor.is_active:
+        return {"id": doctor.id, "active": False}
+    doctor.is_active = False
+    await db.commit()
+    await invalidate_catalog_cache("catalog:doctors:*")
+    await record_audit(request, current_user, "DEACTIVATE_DOCTOR", "DOCTOR", doctor.id,
+                       {"full_name": doctor.full_name})
+    return {"id": doctor.id, "active": False}
 
 
 # -------------------------------------------------------------

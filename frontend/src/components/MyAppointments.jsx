@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { cancelAppointment, fetchMyAppointments } from '../api';
-import { Notice, SkeletonRows, appointmentCode, splitDate } from './shared';
+import BookingModal from './BookingModal';
+import { Notice, SkeletonRows, appointmentCode, clinicDateKey, splitDate } from './shared';
 
 const STATUS_LABEL = {
   CONFIRMED: 'Đã xác nhận',
@@ -31,6 +32,7 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
   const [confirmId, setConfirmId] = useState(null);
   const [flash, setFlash] = useState('');
   const [needsAuth, setNeedsAuth] = useState(false);
+  const [rescheduleItem, setRescheduleItem] = useState(null);
   const activeRequest = useRef(null);
 
   const load = useCallback(async () => {
@@ -198,6 +200,10 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
                       Date.parse(item.slot?.end_time || item.slot?.start_time) <= Date.now() && (
                       <button className="btn btn--secondary btn--sm" onClick={() => onRate(item)}>Đánh giá</button>
                     )}
+                    {user.role === 'PATIENT' && item.status === 'CONFIRMED' && !started && !item.checked_in_at && !confirming && (
+                      <button className="btn btn--secondary btn--sm" disabled={busyId !== null}
+                        onClick={() => setRescheduleItem(item)}>Đổi lịch</button>
+                    )}
                     {cancelled || started || item.checked_in_at ? (
                       <span className="appt__inactive">
                         {cancelled ? 'Đã huỷ · không thể thao tác' : item.checked_in_at ? 'Đã tiếp đón · không thể huỷ' : 'Đã đến giờ khám'}
@@ -223,6 +229,25 @@ export default function MyAppointments({ user, onOpenAuth, onBrowse, onRate }) {
             })}
           </ul>
         </>
+      )}
+      {rescheduleItem && (
+        <BookingModal
+          key={`reschedule-${rescheduleItem.id}`}
+          doctor={{
+            id: rescheduleItem.doctor_id,
+            title: '',
+            full_name: rescheduleItem.doctor_name || 'Bác sĩ',
+            department: { name: rescheduleItem.department_name || 'Đa khoa' },
+            price: rescheduleItem.price || 0,
+          }}
+          initialDate={clinicDateKey(rescheduleItem.slot?.start_time)}
+          isOpen
+          onClose={() => setRescheduleItem(null)}
+          user={user}
+          onOpenAuth={onOpenAuth}
+          onViewAppointments={async () => { setRescheduleItem(null); await load(); }}
+          rescheduleId={rescheduleItem.id}
+        />
       )}
     </div>
   );

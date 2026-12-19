@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   adminBookAppointment,
+  adminBookPeriodicAppointment,
   adminCancelAppointment,
   adminRescheduleAppointment,
   assignPatientRequest,
@@ -10,12 +11,16 @@ import {
   fetchAdminPatients,
   fetchAdminQuestions,
   fetchDoctorSlots,
+  fetchPeriodicSlots,
+  fetchDepartments,
+  fetchBranches,
   fetchDoctors,
   resolveAdminQuestion,
   resolveAdminRequest,
   sendReply as sendReplyApi,
 } from '../api';
 import { Notice, SkeletonRows, clinicDateKey, timeLabel } from './shared';
+import AdminManagement from './AdminManagement';
 
 function displayDate(value) {
   if (!value) return 'Chưa cập nhật';
@@ -54,6 +59,13 @@ function PatientFacts({ patient }) {
 }
 
 export default function AdminDashboard({ user, tab }) {
+  if (tab === 'manage') {
+    return user?.role === 'ADMIN' ? <AdminManagement /> : null;
+  }
+  return <AdminInbox user={user} tab={tab} />;
+}
+
+function AdminInbox({ user, tab }) {
   const [filters, setFilters] = useState({ q: '', from: '', to: '' });
   const [applied, setApplied] = useState({ q: '', from: '', to: '' });
   const [tickets, setTickets] = useState([]);
@@ -70,12 +82,16 @@ export default function AdminDashboard({ user, tab }) {
   const [flash, setFlash] = useState('');
   const [answer, setAnswer] = useState('');
   const [assignment, setAssignment] = useState('');
-  const [book, setBook] = useState({ doctor: '', date: '', slot: '' });
+  const [departments, setDepartments] = useState([]);
+  const [branches, setBranches] = useState([]);
+  const [book, setBook] = useState({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
   const [bookSlots, setBookSlots] = useState([]);
   const [reschedule, setReschedule] = useState(null);
 
   useEffect(() => {
     fetchDoctors({ page: 1, limit: 100 }).then(data => setDoctors(data.items || [])).catch(() => {});
+    fetchDepartments(1, 100).then(data => setDepartments(data.items || [])).catch(() => {});
+    fetchBranches(1).then(data => setBranches(data.items || [])).catch(() => {});
   }, []);
 
   const loadTickets = useCallback(async () => {
@@ -153,7 +169,7 @@ export default function AdminDashboard({ user, tab }) {
     setDetail(null);
     setAnswer('');
     setAssignment(ticket?.kind === 'request' ? (ticket.raw.doctor_id || '') : '');
-    setBook({ doctor: '', date: '', slot: '' });
+    setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
     setBookSlots([]);
     setReschedule(null);
     setDetailLoading(true);
@@ -205,9 +221,10 @@ export default function AdminDashboard({ user, tab }) {
         await sendReplyApi(selected.ticket.id, answer.trim());
         setAnswer('');
       }
-      if (book.doctor && book.date && book.slot) {
-        await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
-        setBook({ doctor: '', date: '', slot: '' });
+      if (book.slot && (book.mode === 'normal' || (book.doctor && book.date))) {
+        if (book.mode === 'normal') await adminBookPeriodicAppointment(selected.patientId, book.slot, book.branch, book.department);
+        else await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Nhân viên đặt lịch hộ');
+        setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
         setBookSlots([]);
       }
       if (selected.ticket.kind === 'question') await resolveAdminQuestion(selected.ticket.id, true);
@@ -273,15 +290,33 @@ export default function AdminDashboard({ user, tab }) {
     }
   }
 
+  async function loadPeriodicSuggestions(date, branch, department) {
+    if (!date) { setBook(current => ({ ...current, suggestions: [], slot: '' })); setBookSlots([]); return; }
+    try {
+      const data = await fetchPeriodicSlots(date, branch, undefined, department);
+      const suggestions = data.items || [];
+      setBook(current => ({ ...current, suggestions, slot: '' }));
+      setBookSlots(suggestions.map(item => ({ id: item.start_time, start_time: item.start_time, branch: { name: `${item.suggested_doctor_name || 'Hệ thống tự phân công'} · còn ${item.available}` } })));
+    } catch (err) {
+      setBook(current => ({ ...current, suggestions: [], slot: '' }));
+      setBookSlots([]);
+      setError(err.detail || 'Không tải được khung giờ gợi ý.');
+    }
+  }
+
   async function bookForPatient(event) {
     event.preventDefault();
-    if (!selected || !book.doctor || !book.slot || busy) return;
+    if (!selected || !book.slot || busy || (book.mode === 'requested' && !book.doctor)) return;
     setBusy('book');
     setError('');
     try {
-      await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Quản trị viên đặt lịch hộ');
-      setFlash('Đã đặt lịch hộ bệnh nhân.');
-      setBook({ doctor: '', date: '', slot: '' });
+      const created = book.mode === 'normal'
+        ? await adminBookPeriodicAppointment(selected.patientId, book.slot, book.branch, book.department)
+        : await adminBookAppointment(selected.patientId, book.doctor, book.slot, 'Nhân viên đặt lịch hộ');
+      setFlash(book.mode === 'normal'
+        ? `Đã xác nhận lịch khám thông thường. Hệ thống phân bác sĩ ${created.doctor_name || 'phù hợp'} còn công suất.`
+        : 'Đã đặt lịch theo yêu cầu cho bệnh nhân.');
+      setBook({ mode: 'normal', doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
       setBookSlots([]);
       await reloadAppointments();
     } catch (err) {
@@ -499,25 +534,49 @@ export default function AdminDashboard({ user, tab }) {
 
               <h3>Đặt lịch mới</h3>
               <form className="feature-form" onSubmit={bookForPatient}>
-                <label className="field"><span className="field__label">Bác sĩ</span>
-                  <select className="select" required value={book.doctor} onChange={event => {
+                <label className="field"><span className="field__label">Hình thức khám</span>
+                  <select className="select" value={book.mode} onChange={event => {
+                    const mode = event.target.value;
+                    setBook({ ...book, mode, doctor: '', department: '', branch: '', date: '', slot: '', suggestions: [] });
+                    setBookSlots([]);
+                  }}>
+                    <option value="normal">Khám thông thường · hệ thống gợi ý</option>
+                    <option value="requested">Khám theo yêu cầu · chọn bác sĩ</option>
+                  </select>
+                </label>
+                {book.mode === 'normal' && <>
+                  <label className="field"><span className="field__label">Chuyên khoa (tùy chọn)</span>
+                    <select className="select" value={book.department} onChange={event => { const department = event.target.value; setBook({ ...book, department, slot: '', suggestions: [] }); loadPeriodicSuggestions(book.date, book.branch, department); }}>
+                      <option value="">Tất cả chuyên khoa</option>
+                      {departments.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                  <label className="field"><span className="field__label">Chi nhánh</span>
+                    <select className="select" value={book.branch} onChange={event => { const branch = event.target.value; setBook({ ...book, branch, slot: '', suggestions: [] }); loadPeriodicSuggestions(book.date, branch, book.department); }}>
+                      <option value="">Tất cả chi nhánh</option>
+                      {branches.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                    </select>
+                  </label>
+                </>}
+                {book.mode === 'requested' && <label className="field"><span className="field__label">Bác sĩ</span>
+                  <select className="select" required={book.mode === 'requested'} value={book.doctor} onChange={event => {
                     const next = { ...book, doctor: event.target.value, slot: '' };
-                    setBook(next); loadSlots(next.doctor, next.date, 'book');
+                    setBook(next); if (next.mode === 'normal' && !next.doctor) loadPeriodicSuggestions(next.date, next.branch, next.department); else loadSlots(next.doctor, next.date, 'book');
                   }}>
                     <option value="">Chọn bác sĩ</option>
                     {doctors.map(doctor => <option key={doctor.id} value={doctor.id}>{doctor.title} {doctor.full_name} · {doctor.department?.name || 'Chưa cập nhật khoa'}</option>)}
                   </select>
-                </label>
+                </label>}
                 <label className="field"><span className="field__label">Ngày khám</span>
                   <input className="input" type="date" required min={clinicDateKey()} max={clinicDateKey(Date.now() + 14 * 86400000)} value={book.date} onChange={event => {
                     const next = { ...book, date: event.target.value, slot: '' };
-                    setBook(next); loadSlots(next.doctor, next.date, 'book');
+                    setBook(next); if (next.mode === 'normal') loadPeriodicSuggestions(next.date, next.branch, next.department); else loadSlots(next.doctor, next.date, 'book');
                   }} />
                 </label>
                 <label className="field"><span className="field__label">Khung giờ</span>
-                  <select className="select" required value={book.slot} onChange={event => setBook({ ...book, slot: event.target.value })} disabled={!bookSlots.length}>
+                  <select className="select" required value={book.slot} onChange={event => setBook({ ...book, slot: event.target.value })} disabled={book.mode === 'normal' ? !book.suggestions.length : !bookSlots.length}>
                     <option value="">{bookSlots.length ? 'Chọn khung giờ' : 'Chưa có khung giờ'}</option>
-                    {bookSlots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)} · {slot.branch?.name || 'Chi nhánh chính'}</option>)}
+                    {bookSlots.map(slot => <option key={slot.id} value={slot.id}>{timeLabel(slot.start_time)}{book.mode === 'normal' ? '' : ` · ${slot.branch?.name || 'Chi nhánh chính'}`}</option>)}
                   </select>
                 </label>
                 <button className="btn btn--primary" type="submit" disabled={!book.slot || busy === 'book'}>{busy === 'book' ? 'Đang đặt…' : 'Đặt lịch hộ'}</button>

@@ -16,7 +16,7 @@ from services.common.errors import AppException
 from services.common.schemas import CurrentUser, PaginationResponse
 
 router = APIRouter(prefix="/api/booking/reception", tags=["Reception"])
-Receptionist = Annotated[CurrentUser, Depends(require_role(["RECEPTIONIST"]))]
+Receptionist = Annotated[CurrentUser, Depends(require_role(["RECEPTIONIST", "ADMIN"]))]
 
 
 class StaffAccount(BaseModel):
@@ -39,14 +39,14 @@ def clinic_day(now: datetime) -> tuple[datetime, datetime]:
     return start, start + timedelta(days=1)
 
 
-async def staff_branch(request: Request, user: CurrentUser) -> UUID:
+async def staff_branch(request: Request, user: CurrentUser) -> UUID | None:
     account = await upstream(
         request, os.getenv("AUTH_INTERNAL_URL", "http://auth-service:8001").rstrip("/"),
         "/api/auth/me", StaffAccount, auth=True,
     )
-    if account.id != owner_id(user) or account.role != "RECEPTIONIST" or not account.branch_id:
+    if account.id != owner_id(user) or account.role not in ("RECEPTIONIST", "ADMIN"):
         raise AppException(403, "Tài khoản chưa được phân công tiếp đón", "FORBIDDEN")
-    return account.branch_id
+    return account.branch_id if account.role == "RECEPTIONIST" else None
 
 
 def reception_view(row) -> ReceptionAppointment:
@@ -67,8 +67,10 @@ async def reception_appointments(
     response.headers["Cache-Control"] = "no-store"
     branch = await staff_branch(request, user)
     start, end = clinic_day(datetime.now(timezone.utc))
-    filters = [appointments.c.branch_id == branch, appointments.c.status == "CONFIRMED",
-               appointments.c.scheduled_at >= start, appointments.c.scheduled_at < end]
+    filters = [appointments.c.status == "CONFIRMED", appointments.c.scheduled_at >= start,
+               appointments.c.scheduled_at < end]
+    if branch is not None:
+        filters.append(appointments.c.branch_id == branch)
     if status == "EXPECTED":
         filters.append(appointments.c.checked_in_at.is_(None))
     elif status == "CHECKED_IN":
@@ -84,7 +86,9 @@ async def reception_appointments(
 async def check_in(appointment_id: UUID, request: Request, response: Response, user: Receptionist, db: DB):
     response.headers["Cache-Control"] = "no-store"
     branch = await staff_branch(request, user)
-    criteria = (appointments.c.id == appointment_id, appointments.c.branch_id == branch)
+    criteria = [appointments.c.id == appointment_id]
+    if branch is not None:
+        criteria.append(appointments.c.branch_id == branch)
     async with db.begin():
         row = (await db.execute(select(appointments).where(*criteria).with_for_update())).mappings().one_or_none()
         if row is None:
